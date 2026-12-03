@@ -28,10 +28,12 @@ import appeng.api.stacks.GenericStack;
 import appeng.api.stacks.KeyCounter;
 
 import com.moakiee.ae2lt.packaged.patternprovider.AllowedOutputFilter;
+import com.moakiee.ae2lt.packaged.logic.multiblock.AdapterPersistentScope;
 import com.moakiee.ae2lt.packaged.logic.multiblock.DispatchPlan;
 import com.moakiee.ae2lt.packaged.logic.multiblock.DroppedItemDispatch;
 import com.moakiee.ae2lt.packaged.logic.multiblock.InsertionStrategy;
 import com.moakiee.ae2lt.packaged.logic.multiblock.MultiblockAdapter;
+import com.moakiee.ae2lt.packaged.logic.multiblock.NativeCraftOutputs;
 import com.moakiee.ae2lt.packaged.logic.multiblock.TargetSlot;
 import com.moakiee.ae2lt.packaged.logic.multiblock.binding.BindingMode;
 import com.moakiee.ae2lt.packaged.logic.multiblock.binding.BindingResult;
@@ -110,6 +112,14 @@ public final class MalumSpiritFocusingAdapter implements MultiblockAdapter {
     public DispatchPlan planWithBinding(ServerLevel level, BlockPos mainPos,
                                         IPatternDetails pattern, KeyCounter[] inputs,
                                         Object handle, IActionSource source) {
+        return planWithBinding(level, mainPos, pattern, inputs, handle, source, AdapterPersistentScope.NOOP);
+    }
+
+    @Override
+    @Nullable
+    public DispatchPlan planWithBinding(ServerLevel level, BlockPos mainPos,
+                                        IPatternDetails pattern, KeyCounter[] inputs,
+                                        Object handle, IActionSource source, AdapterPersistentScope scope) {
         if (!(handle instanceof FocusingBindHandle bind)) {
             return null;
         }
@@ -163,22 +173,30 @@ public final class MalumSpiritFocusingAdapter implements MultiblockAdapter {
 
         return new DispatchPlan(
                 List.copyOf(targets),
-                () -> MalumReflection.updateCrucibleRecipe(level, mainPos));
+                () -> {
+                    MalumReflection.updateCrucibleRecipe(level, mainPos);
+                    NativeCraftOutputs.begin(level, be, scope, pattern, NativeCraftOutputs.Emitter.MALUM_CRUCIBLE);
+                });
     }
 
     @Override
     public List<GenericStack> extractOutputs(ServerLevel level, BlockPos mainPos,
                                              AllowedOutputFilter filter,
                                              IActionSource source) {
+        return extractOutputs(level, mainPos, filter, source, AdapterPersistentScope.NOOP);
+    }
+
+    @Override
+    public List<GenericStack> extractOutputs(ServerLevel level, BlockPos mainPos,
+                                             AllowedOutputFilter filter,
+                                             IActionSource source, AdapterPersistentScope scope) {
         var be = level.getBlockEntity(mainPos);
         if (be == null || !recognizesMain(level, mainPos, be)) {
             return List.of();
         }
-        var outputs = new ArrayList<>(DroppedItemDispatch.collectOutputs(
-                level,
-                crucibleOutputAabb(mainPos),
-                filter,
-                entity -> true));
+        var outputs = new ArrayList<>(NativeCraftOutputs.collect(level, mainPos, scope,
+                NativeCraftOutputs.Emitter.MALUM_CRUCIBLE, () -> MalumReflection.isCrucibleIdle(be),
+                () -> DroppedItemDispatch.collectOutputs(level, crucibleOutputAabb(mainPos), filter, entity -> true)));
         var catalyst = extractReusableCatalyst(be);
         if (!catalyst.isEmpty()) {
             outputs.add(new GenericStack(AEItemKey.of(catalyst), catalyst.getCount()));

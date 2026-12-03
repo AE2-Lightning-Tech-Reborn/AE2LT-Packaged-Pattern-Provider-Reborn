@@ -29,10 +29,12 @@ import appeng.api.stacks.GenericStack;
 import appeng.api.stacks.KeyCounter;
 
 import com.moakiee.ae2lt.packaged.patternprovider.AllowedOutputFilter;
+import com.moakiee.ae2lt.packaged.logic.multiblock.AdapterPersistentScope;
 import com.moakiee.ae2lt.packaged.logic.multiblock.DispatchPlan;
 import com.moakiee.ae2lt.packaged.logic.multiblock.DroppedItemDispatch;
 import com.moakiee.ae2lt.packaged.logic.multiblock.InsertionStrategy;
 import com.moakiee.ae2lt.packaged.logic.multiblock.MultiblockAdapter;
+import com.moakiee.ae2lt.packaged.logic.multiblock.NativeCraftOutputs;
 import com.moakiee.ae2lt.packaged.logic.multiblock.TargetSlot;
 import com.moakiee.ae2lt.packaged.logic.multiblock.binding.BindingMode;
 import com.moakiee.ae2lt.packaged.logic.multiblock.binding.BindingResult;
@@ -118,6 +120,14 @@ public final class MalumSpiritInfusionAdapter implements MultiblockAdapter {
     public DispatchPlan planWithBinding(ServerLevel level, BlockPos mainPos,
                                         IPatternDetails pattern, KeyCounter[] inputs,
                                         Object handle, IActionSource source) {
+        return planWithBinding(level, mainPos, pattern, inputs, handle, source, AdapterPersistentScope.NOOP);
+    }
+
+    @Override
+    @Nullable
+    public DispatchPlan planWithBinding(ServerLevel level, BlockPos mainPos,
+                                        IPatternDetails pattern, KeyCounter[] inputs,
+                                        Object handle, IActionSource source, AdapterPersistentScope scope) {
         if (!(handle instanceof InfusionBindHandle bind)) {
             return null;
         }
@@ -202,22 +212,30 @@ public final class MalumSpiritInfusionAdapter implements MultiblockAdapter {
 
         return new DispatchPlan(
                 List.copyOf(targets),
-                () -> MalumReflection.recalculateAltar(level, mainPos));
+                () -> {
+                    MalumReflection.recalculateAltar(level, mainPos);
+                    NativeCraftOutputs.begin(level, be, scope, pattern, NativeCraftOutputs.Emitter.MALUM_ALTAR);
+                });
     }
 
     @Override
     public List<GenericStack> extractOutputs(ServerLevel level, BlockPos mainPos,
                                              AllowedOutputFilter filter,
                                              IActionSource source) {
+        return extractOutputs(level, mainPos, filter, source, AdapterPersistentScope.NOOP);
+    }
+
+    @Override
+    public List<GenericStack> extractOutputs(ServerLevel level, BlockPos mainPos,
+                                             AllowedOutputFilter filter,
+                                             IActionSource source, AdapterPersistentScope scope) {
         var be = level.getBlockEntity(mainPos);
         if (be == null || !recognizesMain(level, mainPos, be)) {
             return List.of();
         }
-        return DroppedItemDispatch.collectOutputs(
-                level,
-                altarOutputAabb(mainPos),
-                filter,
-                entity -> true);
+        return NativeCraftOutputs.collect(level, mainPos, scope, NativeCraftOutputs.Emitter.MALUM_ALTAR,
+                () -> MalumReflection.isAltarIdle(be),
+                () -> DroppedItemDispatch.collectOutputs(level, altarOutputAabb(mainPos), filter, entity -> true));
     }
 
     @Nullable

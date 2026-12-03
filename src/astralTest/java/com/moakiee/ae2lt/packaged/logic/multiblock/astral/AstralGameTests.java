@@ -9,6 +9,7 @@ import com.moakiee.ae2lt.packaged.blockentity.PackagedPatternProviderBlockEntity
 import com.moakiee.ae2lt.packaged.logic.multiblock.DispatchExecutor;
 import com.moakiee.ae2lt.packaged.logic.multiblock.MultiblockAdapterRegistry;
 import com.moakiee.ae2lt.packaged.patternprovider.AllowedOutputFilter;
+import com.moakiee.ae2lt.packaged.patternprovider.StablePatternProviderBlockEntity.ReturnMode;
 import com.moakiee.ae2lt.packaged.registry.PPBlocks;
 import com.moakiee.ae2lt.packaged.registry.PPItems;
 import hellfirepvp.astralsorcery.common.lib.BlocksAS;
@@ -18,6 +19,7 @@ import hellfirepvp.astralsorcery.common.tile.TileAltar;
 import hellfirepvp.astralsorcery.common.tile.TileInfuser;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Consumer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -26,6 +28,8 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.AABB;
+import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.entity.EntityJoinLevelEvent;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
@@ -47,7 +51,19 @@ public final class AstralGameTests {
         var saved = provider.saveWithoutMetadata(h.getLevel().registryAccess());
         provider.loadWithComponents(saved, h.getLevel().registryAccess());
         h.assertTrue(adapter.extractOutputs(h.getLevel(), pos, filter(Items.DIAMOND), null, provider).isEmpty(), "no early output");
+        var emitted = new ItemEntity[1];
+        Consumer<EntityJoinLevelEvent> pushResult = event -> {
+            if (event.getLevel() == h.getLevel() && event.getEntity() instanceof ItemEntity item
+                    && item.blockPosition().equals(pos.above()) && item.getItem().is(Items.DIAMOND)) {
+                item.setDeltaMovement(3, 0, 0);
+                emitted[0] = item;
+            }
+        };
+        NeoForge.EVENT_BUS.addListener(pushResult);
         h.runAfterDelay(55, () -> {
+            NeoForge.EVENT_BUS.unregister(pushResult);
+            h.assertTrue(emitted[0] != null && h.getLevel().getEntity(emitted[0].getUUID()) == null,
+                    "the native relay product is captured at spawn");
             var result = adapter.extractOutputs(h.getLevel(), pos, filter(Items.DIAMOND), null, provider);
             h.assertTrue(count(result, Items.DIAMOND) == 1, "one native relay output after provider reload: " + result);
             h.assertTrue(AstralAccess.inventory(h.getLevel().getBlockEntity(pos.offset(offset)), false).getStackInSlot(0).isEmpty(), "relay input consumed");
@@ -271,7 +287,9 @@ public final class AstralGameTests {
     private static PackagedPatternProviderBlockEntity provider(GameTestHelper h) {
         var pos = h.absolutePos(new BlockPos(17,4,8));
         h.getLevel().setBlockAndUpdate(pos, PPBlocks.PACKAGED_PATTERN_PROVIDER.get().defaultBlockState());
-        return (PackagedPatternProviderBlockEntity) h.getLevel().getBlockEntity(pos);
+        var provider = (PackagedPatternProviderBlockEntity) h.getLevel().getBlockEntity(pos);
+        provider.setReturnMode(ReturnMode.AUTO);
+        return provider;
     }
 
     private static void dispatch(GameTestHelper h, BlockPos pos, PackagedPatternProviderBlockEntity provider,

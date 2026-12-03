@@ -17,21 +17,23 @@ import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
-import appeng.api.config.Actionable;
 import appeng.api.crafting.IPatternDetails;
 import appeng.api.networking.security.IActionSource;
 import appeng.api.stacks.AEItemKey;
 import appeng.api.stacks.GenericStack;
 import appeng.api.stacks.KeyCounter;
 
-import com.moakiee.ae2lt.packaged.patternprovider.AllowedOutputFilter;
 import com.moakiee.ae2lt.packaged.item.AdapterIds;
+import com.moakiee.ae2lt.packaged.logic.multiblock.AdapterPersistentScope;
 import com.moakiee.ae2lt.packaged.logic.multiblock.DispatchPlan;
+import com.moakiee.ae2lt.packaged.logic.multiblock.DroppedItemDispatch;
 import com.moakiee.ae2lt.packaged.logic.multiblock.InsertionStrategy;
 import com.moakiee.ae2lt.packaged.logic.multiblock.MultiblockAdapter;
+import com.moakiee.ae2lt.packaged.logic.multiblock.NativeCraftOutputs;
 import com.moakiee.ae2lt.packaged.logic.multiblock.TargetSlot;
 import com.moakiee.ae2lt.packaged.logic.multiblock.binding.BindingMode;
 import com.moakiee.ae2lt.packaged.logic.multiblock.binding.BindingResult;
+import com.moakiee.ae2lt.packaged.patternprovider.AllowedOutputFilter;
 
 /**
  * Real-mode adapter for the Terrestrial Agglomeration Plate &mdash; the
@@ -58,15 +60,10 @@ import com.moakiee.ae2lt.packaged.logic.multiblock.binding.BindingResult;
  *       (Botania scans {@code new AABB(BlockPos)} = [Y, Y+1) for
  *       inputs &mdash; spawning higher than that is invisible to
  *       {@code tryStartProcessing}). The entity is marked with a
- *       persistent tag so {@link #extractOutputs} can ignore stray
- *       items from other automation.</li>
- *   <li>{@link #extractOutputs}: once the plate goes idle again, sweep
- *       the air column above it for the recipe's result item and pull
- *       it back into the provider. The scan starts at the plate's
- *       <i>own</i> Y level &mdash; Botania spawns the output at
- *       {@code pos.Y + 0.2} (the plate is only 0.1875 blocks tall),
- *       so anything above {@code pos.Y + 0.5} would already be
- *       outside the search window.</li>
+ *       persistent tag so {@link #extractOutputs} can skip unconsumed
+ *       ingredients from the provider.</li>
+ *   <li>Collect the paid craft's native result when Botania spawns it.
+ *       Existing drops can still be recovered by scanning above the plate.</li>
  * </ol>
  *
  * <p>Batch policy: K=1 only. Each push commits one terra plate cycle;
@@ -156,6 +153,14 @@ public final class TerraPlateAdapter implements MultiblockAdapter {
     public DispatchPlan planWithBinding(ServerLevel level, BlockPos mainPos,
                                         IPatternDetails pattern, KeyCounter[] inputs,
                                         Object handle, IActionSource source) {
+        return planWithBinding(level, mainPos, pattern, inputs, handle, source, AdapterPersistentScope.NOOP);
+    }
+
+    @Override
+    @Nullable
+    public DispatchPlan planWithBinding(ServerLevel level, BlockPos mainPos,
+                                        IPatternDetails pattern, KeyCounter[] inputs,
+                                        Object handle, IActionSource source, AdapterPersistentScope scope) {
         if (!(handle instanceof TerraBindHandle bind)) {
             return null;
         }
@@ -186,65 +191,44 @@ public final class TerraPlateAdapter implements MultiblockAdapter {
                     level, mainPos, null,
                     List.of(new GenericStack(AEItemKey.of(stack), stack.getCount())),
                     InsertionStrategy.CUSTOM,
-                    terraInserter(level, spawnPos, stack)));
+                    (target, mode) -> mode.isSimulate() || DroppedItemDispatch.spawnInput(
+                            level, spawnPos, stack, INPUT_MARKER) ? target.amount() : 0L));
         }
-        return new DispatchPlan(List.copyOf(targets), null);
+        return new DispatchPlan(List.copyOf(targets),
+                () -> NativeCraftOutputs.begin(level, be, scope, pattern, NativeCraftOutputs.Emitter.TERRA_PLATE));
     }
 
     @Override
     public List<GenericStack> extractOutputs(ServerLevel level, BlockPos mainPos,
                                              AllowedOutputFilter filter,
                                              IActionSource source) {
+        return extractOutputs(level, mainPos, filter, source, AdapterPersistentScope.NOOP);
+    }
+
+    @Override
+    public List<GenericStack> extractOutputs(ServerLevel level, BlockPos mainPos,
+                                             AllowedOutputFilter filter,
+                                             IActionSource source, AdapterPersistentScope scope) {
         var be = level.getBlockEntity(mainPos);
         if (!BotaniaReflection.isTerraPlate(be) || !BotaniaReflection.terraIsIdle(be)) {
             return List.of();
         }
-        // Scan the air column + small neighbourhood centred on the
-        // plate. Lower bound is mainPos.Y so the recipe's product at
-        // Y+0.2 is inside the window; upper bound is generous so a
-        // bounced product (e.g. landed on a piston-adjacent block) is
-        // still picked up.
+        return NativeCraftOutputs.collect(level, mainPos, scope, NativeCraftOutputs.Emitter.TERRA_PLATE,
+                () -> level.getEntitiesOfClass(ItemEntity.class, new AABB(mainPos),
+                        entity -> entity.getPersistentData().getBoolean(INPUT_MARKER)).isEmpty(),
+                () -> collectDroppedOutputs(level, mainPos, filter));
+    }
+
+    private static List<GenericStack> collectDroppedOutputs(ServerLevel level, BlockPos mainPos,
+            AllowedOutputFilter filter) {
+        // Botania spawns the product 0.2 blocks above the plate's base.
         var bounds = new AABB(
                 mainPos.getX() + 0.5 - EXTRACT_RADIUS, mainPos.getY(),
                 mainPos.getZ() + 0.5 - EXTRACT_RADIUS,
                 mainPos.getX() + 0.5 + EXTRACT_RADIUS, mainPos.getY() + 3.0,
                 mainPos.getZ() + 0.5 + EXTRACT_RADIUS);
-        var outputs = new ArrayList<GenericStack>();
-        for (var entity : level.getEntitiesOfClass(ItemEntity.class, bounds)) {
-            if (!entity.isAlive()) {
-                continue;
-            }
-            // Skip the items we spawned as inputs — only outputs lack the marker.
-            if (entity.getPersistentData().getBoolean(INPUT_MARKER)) {
-                continue;
-            }
-            var stack = entity.getItem();
-            if (stack.isEmpty()) {
-                continue;
-            }
-            var key = AEItemKey.of(stack);
-            if (!filter.matches(key)) {
-                continue;
-            }
-            outputs.add(new GenericStack(key, stack.getCount()));
-            entity.discard();
-        }
-        return List.copyOf(outputs);
-    }
-
-    private java.util.function.BiFunction<GenericStack, Actionable, Long> terraInserter(
-            ServerLevel level, Vec3 spawnPos, ItemStack stack) {
-        return (target, actionable) -> {
-            if (actionable.isSimulate()) {
-                return target.amount();
-            }
-            var entity = new ItemEntity(level, spawnPos.x, spawnPos.y, spawnPos.z, stack.copy());
-            entity.setDeltaMovement(0, 0, 0);
-            entity.setPickUpDelay(20);
-            entity.getPersistentData().putBoolean(INPUT_MARKER, true);
-            level.addFreshEntity(entity);
-            return target.amount();
-        };
+        return DroppedItemDispatch.collectOutputs(level, bounds, filter,
+                entity -> !entity.getPersistentData().getBoolean(INPUT_MARKER));
     }
 
     /**
