@@ -56,9 +56,8 @@ public final class DispatchExecutor {
             }
         }
 
-        boolean acceptedAny = false;
         boolean partial = false;
-        boolean modulationFailed = false;
+        boolean unknownInsertion = false;
         var acceptedInsertions = new ArrayList<AcceptedInsertion>();
         var undelivered = new ArrayList<GenericStack>();
         for (int targetIndex = 0; targetIndex < targets.size(); targetIndex++) {
@@ -67,7 +66,6 @@ public final class DispatchExecutor {
             try {
                 resolved = resolveStandardTarget(target, source);
             } catch (RuntimeException | LinkageError e) {
-                modulationFailed = true;
                 partial = true;
                 LOG.warn("Dispatch target resolution failed at {}; nothing of this target was attempted",
                         target.pos(), e);
@@ -85,7 +83,7 @@ public final class DispatchExecutor {
                         throw new IllegalStateException("Invalid insertion receipt: " + accepted);
                     }
                 } catch (RuntimeException | LinkageError e) {
-                    modulationFailed = true;
+                    unknownInsertion = true;
                     partial = true;
                     LOG.warn("Dispatch modulation failed at {}; ownership of {} x{} is unknown; compensating only prior confirmed insertions",
                             target.pos(), stack.what(), stack.amount(), e);
@@ -95,7 +93,6 @@ public final class DispatchExecutor {
                     break;
                 }
                 if (accepted > 0) {
-                    acceptedAny = true;
                     acceptedInsertions.add(new AcceptedInsertion(
                             target,
                             new GenericStack(stack.what(), accepted)));
@@ -112,7 +109,6 @@ public final class DispatchExecutor {
             }
         }
 
-        boolean commitFailed = modulationFailed;
         if (!partial) {
             try {
                 if (plan.onCommit() != null) {
@@ -125,88 +121,27 @@ public final class DispatchExecutor {
                 }
                 return DispatchResult.success(null);
             } catch (RuntimeException | LinkageError e) {
-                commitFailed = true;
                 LOG.warn("Dispatch commit was not confirmed; attempting exact compensation: {}",
                         e.toString());
             }
         }
 
-        // Only a confirmed rejection leaves every input with the caller. A
-        // throwing first insertion has unknown effects and cannot allow a refund.
-        if (!acceptedAny && !modulationFailed) {
+        if (acceptedInsertions.isEmpty() && !unknownInsertion) {
             return DispatchResult.failure("Target rejected input during modulation.");
         }
 
-        var acceptedByKey = new java.util.LinkedHashMap<appeng.api.stacks.AEKey, Long>();
-        for (var insertion : acceptedInsertions) {
-            addAmount(acceptedByKey, insertion.stack().what(), insertion.stack().amount());
-        }
-        var recoveredByKey = new java.util.LinkedHashMap<appeng.api.stacks.AEKey, Long>();
-        boolean compensationFailed = false;
-        if (acceptedAny && plan.onPartialCommit() != null) {
-            try {
-                plan.onPartialCommit().recover(List.copyOf(acceptedInsertions), stack -> {
-                    if (stack == null || stack.what() == null || stack.amount() <= 0) {
-                        return;
-                    }
-                    long accepted = acceptedByKey.getOrDefault(stack.what(), 0L);
-                    long alreadyRecovered = recoveredByKey.getOrDefault(stack.what(), 0L);
-                    long remaining = accepted - Math.min(accepted, alreadyRecovered);
-                    long recoverable = Math.min(stack.amount(), Math.max(0L, remaining));
-                    if (recoverable > 0) {
-                        // Record each confirmation before recovery can fail on a later stack.
-                        addAmount(recoveredByKey, stack.what(), recoverable);
-                    }
-                });
-            } catch (RuntimeException | LinkageError e) {
-                compensationFailed = true;
-                LOG.warn("Dispatch compensation failed; retaining accepted inputs", e);
-            }
-        } else if (acceptedAny) {
-            compensationFailed = true;
-            LOG.warn("Dispatch compensation unavailable; retaining accepted inputs");
+        var recovery = InsertionRecovery.compensate(plan.onPartialCommit(), acceptedInsertions);
+        if (!unknownInsertion && recovery.complete()) {
+            // AE2 still owns its entire input holder. Nothing enters the return queue on rollback.
+            return DispatchResult.failure("All accepted inputs were recovered before commit.");
         }
 
-        // AE2 retains the complete input holder. Only a confirmed full rollback
-        // of a failed commit may hand ownership back without also retaining inputs.
-        // A throwing modulation has unknown effects, even if prior insertions recover.
-        if (commitFailed && !modulationFailed && !compensationFailed
-                && acceptedByKey.equals(recoveredByKey)) {
-            return DispatchResult.failure("Dispatch commit failed; all accepted inputs were recovered.");
-        }
-
-        for (var entry : recoveredByKey.entrySet()) {
-            retain.accept(new GenericStack(entry.getKey(), entry.getValue()));
-        }
-
-        // Do not synthesize recovery for amounts the callback did not confirm
-        // removing. Those stacks may still be in the target; returning them here
-        // would duplicate inputs. Keep the target-owned remainder in place and
-        // make the uncertainty visible in the log instead.
-        if (commitFailed) {
-            for (var entry : acceptedByKey.entrySet()) {
-                long recovered = recoveredByKey.getOrDefault(entry.getKey(), 0L);
-                long missing = entry.getValue() - Math.min(entry.getValue(), recovered);
-                if (missing > 0) {
-                    LOG.warn("Dispatch compensation could not confirm {} x{} for {}",
-                            entry.getKey(), missing, entry.getKey());
-                }
-            }
-        }
-
-        for (var stack : undelivered) {
-            retain.accept(stack);
-        }
-        if (commitFailed) {
-            LOG.warn("Dispatch commit or modulation failed; {} recovered key(s) and {} undelivered stack(s) were routed to retention",
-                    recoveredByKey.size(), undelivered.size());
-        } else {
-            LOG.warn("Dispatch race: {} input stack(s) were partially committed; all residuals were routed to retention",
-                    undelivered.size());
-        }
-        // Without a confirmed full rollback of a failed commit, report success.
-        // Returning failure would refund AE2's complete input holder and duplicate
-        // inputs still owned by targets or already routed to retention.
+        // The boolean provider contract cannot refund a fraction of the original input holder.
+        // Return only confirmed recoveries and untouched stacks through the persistent queue.
+        recovery.recovered().forEach(retain);
+        undelivered.forEach(retain);
+        LOG.warn("Incomplete dispatch: unknown insertion={}, unrecovered={}, undelivered stacks={}",
+                unknownInsertion, recovery.outstanding(), undelivered.size());
         return DispatchResult.success(null);
     }
 
@@ -236,29 +171,14 @@ public final class DispatchExecutor {
         }
     }
 
-    private static void addAmount(
-            java.util.Map<appeng.api.stacks.AEKey, Long> amounts,
-            appeng.api.stacks.AEKey key,
-            long amount) {
-        if (key == null || amount <= 0) {
-            return;
-        }
-        var previous = amounts.get(key);
-        long merged;
-        try {
-            merged = previous == null ? amount : Math.addExact(previous, amount);
-        } catch (ArithmeticException overflow) {
-            merged = Long.MAX_VALUE;
-        }
-        amounts.put(key, merged);
-    }
-
     private static DispatchResult<Void> simulateTarget(TargetSlot target, IActionSource source) {
         var resolved = resolveStandardTarget(target, source);
         for (var stack : target.stacks()) {
             long accepted = insertOne(target, stack, Actionable.SIMULATE, resolved);
-            if (accepted < stack.amount()) {
-                LOG.debug("Dispatch simulation rejected at {}: {} x{} (only {} would fit)",
+            if (accepted != stack.amount()) {
+                // An oversized receipt is already invalid during preflight. Reject while
+                // the caller still owns all inputs, before any ambiguous real insertion.
+                LOG.debug("Dispatch simulation rejected at {}: {} x{} (reported {})",
                         target.pos(), stack.what(), stack.amount(), accepted);
                 return DispatchResult.failure(
                         "Target at " + target.pos() + " rejected "
