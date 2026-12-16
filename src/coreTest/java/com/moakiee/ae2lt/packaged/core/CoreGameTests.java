@@ -23,6 +23,22 @@ import net.neoforged.neoforge.gametest.*;
 @GameTestHolder("ae2ltpp")
 @PrefixGameTestTemplate(false)
 public final class CoreGameTests {
+    @GameTest(template="core_test")
+    public static void optionalAnvilCraftRecipes(GameTestHelper h) {
+        if (!ModList.get().isLoaded("anvilcraft")) {
+            var id = ResourceLocation.parse("ae2ltpp:royal_smithing");
+            h.assertTrue(!BuiltInRegistries.RECIPE_TYPE.containsKey(id)
+                    && !BuiltInRegistries.RECIPE_SERIALIZER.containsKey(id), "no royal smithing without AnvilCraft");
+            for (var name : List.of("anvilcraft_workstation_packaged_core", "anvilcraft_hammer_packaged_core",
+                    "anvilcraft_giant_packaged_core", "giant_core_blank")) {
+                h.assertTrue(!BuiltInRegistries.ITEM.containsKey(ResourceLocation.parse("ae2ltpp:" + name)), name);
+                h.assertTrue(h.getLevel().getRecipeManager().byKey(
+                        ResourceLocation.parse("ae2ltpp:packaged_core/" + name)).isEmpty(), "recipe " + name);
+            }
+        }
+        h.succeed();
+    }
+
     @GameTest(template="core_test", timeoutTicks=600) public static void firstCoreNormal(GameTestHelper h) { order(h, false, false, false); }
     @GameTest(template="core_test", timeoutTicks=600) public static void firstCoreWireless(GameTestHelper h) { order(h, true, false, false); }
     @GameTest(template="core_test", timeoutTicks=600) public static void omittedOldCoreInstallsUpgrade(GameTestHelper h) { order(h, false, true, false); }

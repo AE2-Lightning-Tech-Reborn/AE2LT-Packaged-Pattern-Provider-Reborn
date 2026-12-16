@@ -25,6 +25,7 @@ public final class PPCreativeTabs {
                         output.accept(PPBlocks.WIRELESS_PACKAGED_PATTERN_PROVIDER);
                         output.accept(PPBlocks.EXTENDED_PACKAGED_PATTERN_PROVIDER);
                         output.accept(PPItems.BASIC_PACKAGED_CORE);
+                        if (PPBlocks.GIANT_CORE_BLANK != null) output.accept(PPBlocks.GIANT_CORE_BLANK);
                         for (var core : PackagedCoreDefinition.visibleWhen(PPCreativeTabs::isLoaded)) {
                             output.accept(core.runtimeItem());
                         }

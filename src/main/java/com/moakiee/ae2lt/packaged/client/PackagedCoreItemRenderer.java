@@ -42,7 +42,7 @@ public final class PackagedCoreItemRenderer extends BlockEntityWithoutLevelRende
     }
 
     private static Optional<ItemStack> targetStack(ItemStack stack) {
-        for (var definition : PackagedCoreDefinition.all()) {
+        for (var definition : PackagedCoreDefinition.registered()) {
             if (!stack.is(definition.runtimeItem().get())) {
                 continue;
             }

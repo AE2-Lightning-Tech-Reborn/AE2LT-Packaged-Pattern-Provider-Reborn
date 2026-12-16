@@ -1,0 +1,23 @@
+{
+  "neoforge:conditions": [
+    {
+      "type": "neoforge:mod_loaded",
+      "modid": "anvilcraft"
+    }
+  ],
+  "type": "anvilcraft:time_warp",
+  "ingredients": [
+    {
+      "items": "anvilcraft:transcendence_anvil_hammer"
+    },
+    {
+      "items": "ae2ltpp:basic_packaged_core"
+    }
+  ],
+  "results": [
+    {
+      "id": "ae2ltpp:anvilcraft_hammer_packaged_core",
+      "count": 1
+    }
+  ]
+}

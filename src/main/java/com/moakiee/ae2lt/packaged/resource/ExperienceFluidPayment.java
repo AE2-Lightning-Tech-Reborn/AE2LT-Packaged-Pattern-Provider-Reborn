@@ -25,12 +25,25 @@ public final class ExperienceFluidPayment {
     private final List<Receipt> receipts = new ArrayList<>();
 
     public ExperienceFluidPayment(BlockEntity machine, IActionSource source) {
+        this(findTank(machine), source);
+    }
+
+    /** Workstations can be plain blocks and must never draw from a nearby tank. */
+    public ExperienceFluidPayment(IActionSource source) {
+        this((IFluidHandler) null, source);
+    }
+
+    private static IFluidHandler findTank(BlockEntity machine) {
         var level = machine.getLevel();
         var found = level.getCapability(Capabilities.FluidHandler.BLOCK, machine.getBlockPos(), null);
         if (found == null) for (var side : Direction.values()) {
             found = level.getCapability(Capabilities.FluidHandler.BLOCK, machine.getBlockPos(), side);
             if (found != null) break;
         }
+        return found;
+    }
+
+    private ExperienceFluidPayment(IFluidHandler found, IActionSource source) {
         tank = found;
         var host = source.machine().orElse(null);
         var node = host == null ? null : host.getActionableNode();

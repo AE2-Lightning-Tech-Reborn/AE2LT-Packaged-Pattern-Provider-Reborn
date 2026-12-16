@@ -72,6 +72,9 @@ public class AE2LTPackagedProvider {
         com.moakiee.ae2lt.packaged.recipe.CoreUpgradeRecipes.register(modEventBus);
         com.moakiee.ae2lt.packaged.recipe.RavenRecipes.register(modEventBus);
         com.moakiee.ae2lt.packaged.recipe.FARecipes.register(modEventBus);
+        if (ModList.get().isLoaded("anvilcraft")) {
+            com.moakiee.ae2lt.packaged.recipe.RoyalSmithingRecipe.register(modEventBus);
+        }
         PPDataComponents.COMPONENTS.register(modEventBus);
         PPBlocks.BLOCKS.register(modEventBus);
         PPBlockEntities.BLOCK_ENTITY_TYPES.register(modEventBus);
@@ -90,6 +93,9 @@ public class AE2LTPackagedProvider {
         event.enqueueWork(() -> {
             registerAppliedFluxInductionCards();
             com.moakiee.ae2lt.packaged.resource.PackagedResourceStorage.registerBehaviors();
+            if (ModList.get().isLoaded("anvilcraft")) {
+                com.moakiee.ae2lt.packaged.logic.multiblock.anvilcraft.AnvilCraftAdapter.register();
+            }
             if (ModList.get().isLoaded("apothic_enchanting")) {
                 MultiblockAdapterRegistry.register(new com.moakiee.ae2lt.packaged.logic.multiblock.apothic.RavenInfusionAdapter());
             }

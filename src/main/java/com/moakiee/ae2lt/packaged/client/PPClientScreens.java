@@ -54,7 +54,7 @@ public final class PPClientScreens {
             }
         }, Stream.concat(
                 Stream.of((Item) PPItems.BASIC_PACKAGED_CORE.get()),
-                PackagedCoreDefinition.all().stream()
+                PackagedCoreDefinition.registered().stream()
                 .map(definition -> (Item) definition.runtimeItem().get())
         ).toArray(Item[]::new));
     }
@@ -62,7 +62,7 @@ public final class PPClientScreens {
     @SubscribeEvent
     public static void wrapPackagedCoreItemModels(ModelEvent.ModifyBakingResult event) {
         var models = event.getModels();
-        for (var definition : PackagedCoreDefinition.all()) {
+        for (var definition : PackagedCoreDefinition.registered()) {
             var key = ModelResourceLocation.inventory(ResourceLocation.fromNamespaceAndPath(
                     AE2LTPackagedProvider.MODID,
                     definition.itemId()));

@@ -26,6 +26,12 @@ public final class PPBlocks {
     public static final DeferredBlock<ExtendedPackagedPatternProviderBlock> EXTENDED_PACKAGED_PATTERN_PROVIDER =
             registerBlock("extended_packaged_pattern_provider", ExtendedPackagedPatternProviderBlock::new);
 
+    public static final DeferredBlock<Block> GIANT_CORE_BLANK =
+            net.neoforged.fml.ModList.get().isLoaded("anvilcraft")
+                    ? registerBlock("giant_core_blank", () -> new Block(
+                            net.minecraft.world.level.block.state.BlockBehaviour.Properties.of().strength(3.0F)))
+                    : null;
+
     private PPBlocks() {
     }
 

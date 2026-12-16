@@ -10,6 +10,7 @@
 
 ## 模组兼容
 
+- [铁砧工艺三种封包核心设计方案](ANVILCRAFT_COMPATIBILITY.zh-CN.md)
 - [JEI 19.x 版本兼容与验证](JEI_COMPATIBILITY.zh-CN.md)
 - [农夫乐事与无尽乐事烹饪锅](DELIGHT_COMPATIBILITY.zh-CN.md)
 - [终焉锻造台边界测试与探针](AVARITIA_SMITHING_TESTS.zh-CN.md)

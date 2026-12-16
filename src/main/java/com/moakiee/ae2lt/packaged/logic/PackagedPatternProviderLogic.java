@@ -58,6 +58,7 @@ import com.moakiee.ae2lt.packaged.logic.multiblock.MultiblockAdapter;
 import com.moakiee.ae2lt.packaged.logic.multiblock.MultiblockAdapterRegistry;
 import com.moakiee.ae2lt.packaged.logic.multiblock.NeighborMainBlockIndex;
 import com.moakiee.ae2lt.packaged.logic.multiblock.VirtualCraftingAdapter;
+import com.moakiee.ae2lt.packaged.logic.multiblock.anvilcraft.AnvilCraftAdapter;
 import com.moakiee.ae2lt.packaged.logic.multiblock.binding.BindingMode;
 import com.moakiee.ae2lt.packaged.logic.multiblock.binding.LaneCandidate;
 import com.moakiee.ae2lt.packaged.logic.multiblock.binding.LaneCooldownTable;
@@ -358,6 +359,10 @@ public class PackagedPatternProviderLogic extends StablePatternProviderLogic
                 || !(getProviderHost().getLevel() instanceof ServerLevel level)) return maxCraft;
         long tick = level.getGameTime();
         var binding = getOrComputeBinding(level, pattern, tick);
+        // Stateful virtual operations must charge and roll each copy independently.
+        if (binding.candidates().stream().anyMatch(c -> c.adapter() instanceof AnvilCraftAdapter)) {
+            return pushPattern(pattern, BatchCopies.copy(oneCopyTemplate)) ? maxCraft - 1 : maxCraft;
+        }
         var grid = getGridNode().getGrid();
         double oneCopyCost = PatternProviderPowerCost.totalCost(oneCopyTemplate);
         if (!Double.isFinite(oneCopyCost) || oneCopyCost < 0) return maxCraft;
@@ -705,6 +710,7 @@ public class PackagedPatternProviderLogic extends StablePatternProviderLogic
             if (!unbounded && !virtualPushLimiter.tryAcquire(candidate.lane(), gameTick)) {
                 continue;
             }
+            if (!result.commit().apply(stack -> enqueuePendingOutputs(List.of(stack)))) continue;
             enqueuePendingOutputs(result.outputs());
             // Remember the adapter's flush cue for the next batch surface;
             // last-write-wins is fine because providers typically border one
@@ -1038,6 +1044,7 @@ public class PackagedPatternProviderLogic extends StablePatternProviderLogic
                     continue;
                 }
                 var pos = getProviderHost().getBlockPos().relative(face);
+                adapter = adapter.forCore(level, pos, installedCard);
                 if (!isAdapterUnlocked(adapter, level, pos, installedCard)
                         && !PackagedCoreBootstrap.allows(pattern, adapter.requiredAdapterId(level, pos))) {
                     continue;
@@ -1062,6 +1069,7 @@ public class PackagedPatternProviderLogic extends StablePatternProviderLogic
                 if (adapter == null) {
                     continue;
                 }
+                adapter = adapter.forCore(targetLevel, conn.pos(), installedCard);
                 if (!isAdapterUnlocked(adapter, targetLevel, conn.pos(), installedCard)
                         && !PackagedCoreBootstrap.allows(pattern, adapter.requiredAdapterId(targetLevel, conn.pos()))) {
                     continue;
