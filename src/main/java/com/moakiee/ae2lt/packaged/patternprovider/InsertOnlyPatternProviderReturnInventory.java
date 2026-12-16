@@ -4,12 +4,14 @@ import org.jetbrains.annotations.Nullable;
 
 import appeng.api.behaviors.GenericInternalInventory;
 import appeng.api.config.Actionable;
+import appeng.api.networking.IGrid;
 import appeng.api.stacks.AEKey;
 import appeng.api.stacks.AEKeyType;
 import appeng.api.stacks.GenericStack;
 
 /**
- * Capability view that accepts returns but never exposes stored contents.
+ * Shared powered insertion for both the external capability and queued provider outputs.
+ * This view accepts returns but never exposes stored contents.
  */
 public final class InsertOnlyPatternProviderReturnInventory
         implements GenericInternalInventory {
@@ -78,13 +80,29 @@ public final class InsertOnlyPatternProviderReturnInventory
         if (what == null || amount <= 0) {
             return 0;
         }
-        long affordable = logic.maxAffordableExternalReturn(what, amount);
+        IGrid grid;
+        long affordable;
+        try {
+            grid = logic.getGridNode().getGrid();
+            affordable = PatternProviderPowerCost.maxAffordable(grid, what, amount);
+        } catch (RuntimeException | LinkageError failure) {
+            // No inventory mutation has occurred. Leave all products with their current owner.
+            appeng.core.AELog.warn("[ae2ltpp] Cannot simulate return energy, deferring delivery: %s", failure);
+            return 0;
+        }
         if (affordable <= 0) {
             return 0;
         }
         long inserted = delegate.insert(slot, what, affordable, mode);
         if (inserted > 0 && mode == Actionable.MODULATE) {
-            logic.consumeExternalReturnPower(what, inserted);
+            try {
+                PatternProviderPowerCost.consume(grid, what, inserted);
+            } catch (RuntimeException | LinkageError failure) {
+                // Return the receipt even if a debit failed after the insert. Otherwise the
+                // pending buffer or an external machine could offer the same output again.
+                appeng.core.AELog.warn("[ae2ltpp] Return energy debit unconfirmed for %d accepted units: %s",
+                        inserted, failure);
+            }
         }
         return inserted;
     }

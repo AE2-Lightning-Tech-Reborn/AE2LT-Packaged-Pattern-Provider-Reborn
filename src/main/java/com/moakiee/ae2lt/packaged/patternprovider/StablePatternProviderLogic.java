@@ -24,7 +24,6 @@ import appeng.api.networking.ticking.IGridTickable;
 import appeng.api.networking.ticking.TickRateModulation;
 import appeng.api.networking.ticking.TickingRequest;
 import appeng.api.stacks.AEItemKey;
-import appeng.api.stacks.AEKey;
 import appeng.api.stacks.GenericStack;
 import appeng.api.storage.AEKeySlotFilter;
 import appeng.helpers.patternprovider.PatternProviderLogic;
@@ -92,10 +91,6 @@ public class StablePatternProviderLogic extends PatternProviderLogic {
             }
         });
 
-        Runnable returnListener = () -> {
-            alertGridTick();
-            providerHost.saveChanges();
-        };
         AEKeySlotFilter returnFilter = (slot, key) -> {
             if (!providerHost.isFilteredImport()) {
                 return true;
@@ -105,8 +100,23 @@ public class StablePatternProviderLogic extends PatternProviderLogic {
         };
 
         this.returnInventory = UnlimitedPatternProviderReturnInventory.create(
-                returnListener, returnFilter);
+                this::onReturnInventoryChanged, returnFilter);
         accessor.ae2ltpp$setReturnInventory(returnInventory);
+    }
+
+    void onReturnInventoryChanged() {
+        // GenericStackInv notifies after storing the new stack. Neither notification
+        // may turn a committed write into a failed insertion for the caller.
+        try {
+            alertGridTick();
+        } catch (RuntimeException | LinkageError failure) {
+            appeng.core.AELog.warn("[ae2ltpp] Cannot alert grid after return inventory change: %s", failure);
+        }
+        try {
+            getProviderHost().saveChanges();
+        } catch (RuntimeException | LinkageError failure) {
+            appeng.core.AELog.warn("[ae2ltpp] Cannot mark return inventory dirty: %s", failure);
+        }
     }
 
     private PatternProviderLogicAccessor accessor() {
@@ -149,14 +159,6 @@ public class StablePatternProviderLogic extends PatternProviderLogic {
 
     public UnlimitedPatternProviderReturnInventory getInternalReturnInv() {
         return returnInventory;
-    }
-
-    long maxAffordableExternalReturn(AEKey what, long amount) {
-        return PatternProviderPowerCost.maxAffordable(gridNode.getGrid(), what, amount);
-    }
-
-    void consumeExternalReturnPower(AEKey what, long amount) {
-        PatternProviderPowerCost.consume(gridNode.getGrid(), what, amount);
     }
 
     @Override
