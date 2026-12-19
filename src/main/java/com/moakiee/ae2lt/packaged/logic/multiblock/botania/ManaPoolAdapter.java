@@ -199,7 +199,7 @@ public final class ManaPoolAdapter implements VirtualCraftingAdapter {
         // accepts the tiny race window of "lane acquire failure" in
         // exchange for not needing to thread side-data through the
         // flush hook.
-        BotaniaReflection.manaPoolReceiveMana(be, (int) -totalManaCost);
+        if (!BotaniaReflection.manaPoolReceiveMana(be, (int) -totalManaCost)) return null;
 
         return new VirtualCraftingResult(List.of(
                 new GenericStack(AEItemKey.of(result), totalCount)));

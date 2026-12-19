@@ -3,6 +3,10 @@
     {
       "type": "neoforge:mod_loaded",
       "modid": "botania"
+    },
+    {
+      "type": "neoforge:item_exists",
+      "item": "botania:terra_plate"
     }
   ],
   "type": "botania:terra_plate",
@@ -14,7 +18,7 @@
       "item": "botania:manasteel_ingot"
     },
     {
-      "tag": "c:gems/mana_pearl"
+      "item": "botania:mana_pearl"
     },
     {
       "tag": "c:gems/mana_diamond"

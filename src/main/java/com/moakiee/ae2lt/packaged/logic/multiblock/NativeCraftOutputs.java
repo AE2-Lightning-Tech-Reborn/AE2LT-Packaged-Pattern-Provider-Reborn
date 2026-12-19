@@ -53,7 +53,8 @@ public final class NativeCraftOutputs {
                 case MALUM_CRUCIBLE -> name.startsWith("com.sammy.malum.") &&
                         (name.endsWith(".SpiritCrucibleCoreBlockEntity") && method.equals("craft")
                         || name.endsWith(".SpiritCrucibleInternals") && method.equals("spawnFocusingOutput"));
-                case TERRA_PLATE -> name.equals("vazkii.botania.common.block.block_entity.TerrestrialAgglomerationPlateBlockEntity")
+                case TERRA_PLATE -> (name.equals("vazkii.botania.common.block.block_entity.TerrestrialAgglomerationPlateBlockEntity")
+                        || name.equals("velrondevs.botania.common.block.block_entity.TerrestrialAgglomerationPlateBlockEntity"))
                         && (method.equals("finishCrafting") || method.equals("serverTick"));
                 case ASTRAL_ALTAR -> name.equals("hellfirepvp.astralsorcery.common.recipe.altar.AltarRecipe")
                         && method.equals("createOutput");
