@@ -3,6 +3,12 @@ name: Release
 on:
   release:
     types: [published]
+  workflow_dispatch:
+    inputs:
+      modrinth_only_tag:
+        description: Existing 26.1.2 Alpha release tag that still needs a Modrinth upload
+        required: true
+        type: string
 
 concurrency:
   group: ae2ltpp-release-${{ github.event.release.tag_name }}
@@ -11,6 +17,7 @@ concurrency:
 jobs:
   build:
     name: Build release
+    if: github.event_name == 'release'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -140,7 +147,7 @@ jobs:
           curseforge-id: 1572723
           curseforge-token: ${{ secrets.CURSEFORGE_TOKEN || secrets.CURSEFORGE }}
           files: release-artifacts/*.jar
-          name: AE2LT Packaged Pattern Provider ${{ needs.build.outputs.version }} (${{ needs.build.outputs.mod_loader }} ${{ needs.build.outputs.game_version }})
+          name: AE2LTPP ${{ needs.build.outputs.version }} (${{ needs.build.outputs.mod_loader }} ${{ needs.build.outputs.game_version }})
           version: ${{ needs.build.outputs.platform_version }}
           version-type: ${{ needs.build.outputs.release_type }}
           loaders: ${{ needs.build.outputs.mod_loader }}
@@ -149,3 +156,53 @@ jobs:
             ae2-lightning-tech(required){modrinth:ArHeh5Fz}{curseforge:1527395}
             thunderbolt-core(required){modrinth:M5jhzZXH}{curseforge:1631756}
           changelog: ${{ github.event.release.body }}
+
+  recover-modrinth:
+    name: Publish an existing 26.1.2 Alpha to Modrinth
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ inputs.modrinth_only_tag }}
+    steps:
+      - name: Verify GitHub Release files
+        id: release
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^[0-9]+\.[0-9]+\.[0-9]+-alpha[0-9]*\+26\.1\.2$ ]]
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,body > release.json
+          jq -e '(.isDraft | not) and .isPrerelease' release.json >/dev/null
+          jq -r '.body // ""' release.json > changelog.md
+          jar="ae2ltpp-$TAG.jar"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "$jar" --pattern SHA256SUMS --dir release-artifacts
+          cd release-artifacts
+          expected="$(sha256sum "$jar")"
+          [[ "$(cat SHA256SUMS)" == "$expected" ]]
+          manifest="$(curl --fail --silent --show-error https://api.modrinth.com/v2/project/QrbJwOfn/version)"
+          existing="$(jq -r --arg version "$TAG" '.[] | select(.version_number == $version) | .files[] | select(.primary) | .hashes.sha512' <<< "$manifest")"
+          if [[ -n "$existing" ]]; then
+            actual="$(sha512sum "$jar")"
+            [[ "$existing" == "${actual%% *}" ]]
+            echo 'publish=false' >> "$GITHUB_OUTPUT"
+          else
+            echo 'publish=true' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Publish verified JAR to Modrinth
+        if: steps.release.outputs.publish == 'true'
+        uses: Kira-NT/mc-publish@52307b03863581dec6b652b83e597aec02ebb075 # v3.3.1
+        with:
+          modrinth-id: QrbJwOfn
+          modrinth-token: ${{ secrets.MODRINTH_TOKEN || secrets.MODRINTH }}
+          files: release-artifacts/*.jar
+          name: AE2LTPP ${{ inputs.modrinth_only_tag }} (NeoForge)
+          version: ${{ inputs.modrinth_only_tag }}
+          version-type: alpha
+          loaders: neoforge
+          game-versions: 26.1.2
+          dependencies: |
+            ae2-lightning-tech(required){modrinth:ArHeh5Fz}
+            thunderbolt-core(required){modrinth:M5jhzZXH}
+          changelog-file: changelog.md
