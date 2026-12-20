@@ -10,12 +10,11 @@ import org.jetbrains.annotations.Nullable;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
-import net.minecraft.core.HolderLookup;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.RegistryFriendlyByteBuf;
-import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.Nameable;
 import net.minecraft.world.level.Level;
@@ -29,13 +28,13 @@ import appeng.api.stacks.AEItemKey;
 import appeng.api.util.AECableType;
 import appeng.blockentity.crafting.PatternProviderBlockEntity;
 
+import com.moakiee.ae2lt.api.compat.ValueIO;
 import com.moakiee.ae2lt.api.patternprovider.WirelessPatternProviderHost;
 import com.moakiee.ae2lt.api.patternprovider.WirelessPatternProviderPolicy;
 import com.moakiee.ae2lt.logic.wireless.support.WirelessConnectionLists;
+import com.moakiee.ae2lt.logic.wireless.support.WirelessConnectionRange;
 import com.moakiee.ae2lt.logic.wireless.support.WirelessConnectionRef;
 import com.moakiee.ae2lt.logic.wireless.support.WirelessConnectionValidator;
-import com.moakiee.ae2lt.api.compat.ValueIO;
-import com.moakiee.ae2lt.logic.wireless.support.WirelessConnectionRange;
 
 /**
  * PP-owned block-entity foundation for the packaged provider.
@@ -46,7 +45,7 @@ import com.moakiee.ae2lt.logic.wireless.support.WirelessConnectionRange;
 public abstract class StablePatternProviderBlockEntity
         extends PatternProviderBlockEntity
         implements WirelessPatternProviderHost {
-    public static final int SLOTS_PER_PAGE = 36;
+    public static final int SLOTS_PER_PAGE = com.moakiee.ae2lt.api.patternprovider.PatternSlotPages.SLOTS_PER_PAGE;
     public static final int MAX_WIRELESS_CONNECTIONS = 1024;
 
     private static final int PERIODIC_PRUNE_INTERVAL_TICKS = 100;
@@ -142,6 +141,10 @@ public abstract class StablePatternProviderBlockEntity
     protected StablePatternProviderBlockEntity(
             BlockEntityType<?> type, BlockPos pos, BlockState blockState) {
         super(type, pos, blockState);
+    }
+
+    public int getPatternSlotCount() {
+        return SLOTS_PER_PAGE;
     }
 
     public static void serverTick(

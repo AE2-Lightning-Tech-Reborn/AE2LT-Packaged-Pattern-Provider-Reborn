@@ -10,13 +10,17 @@ import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.inventory.Slot;
 
 import appeng.api.config.Settings;
+import appeng.menu.SlotSemantics;
 import appeng.client.gui.implementations.PatternProviderScreen;
 import appeng.client.gui.style.ScreenStyle;
 import appeng.client.gui.widgets.SettingToggleButton;
 import appeng.client.gui.widgets.UpgradesPanel;
 
+import com.moakiee.ae2lt.api.client.PageInput;
+import com.moakiee.ae2lt.api.client.PageNavigationButton;
 import com.moakiee.ae2lt.api.client.PatternProviderToolbarButtonHider;
 import com.moakiee.ae2lt.api.frequency.FrequencyApi;
+import com.moakiee.ae2lt.api.patternprovider.PatternSlotPages;
 import com.moakiee.ae2lt.packaged.AE2LTPackagedProvider;
 import com.moakiee.ae2lt.packaged.menu.PackagedPatternProviderMenu;
 
@@ -26,6 +30,8 @@ public class PackagedPatternProviderScreen
             AE2LTPackagedProvider.MODID, "textures/gui/packaged_core_slot.png");
 
     private final PackagedProviderTextureButton autoReturnButton;
+    private final PackagedProviderTextureButton modeButton;
+    private final PageNavigationButton pageButton;
 
     public PackagedPatternProviderScreen(PackagedPatternProviderMenu menu, Inventory playerInventory,
                                          Component title, ScreenStyle style) {
@@ -39,6 +45,11 @@ public class PackagedPatternProviderScreen
                 Component.translatable("ae2lt.gui.frequency.bind")));
         addToLeftToolbar(frequencyButton);
 
+        pageButton = new PageNavigationButton(
+                this::isHandlingRightClick, menu::clientPrevPage, menu::clientNextPage);
+        pageButton.setPage(menu.currentPage, menu.getTotalPages());
+        addToLeftToolbar(pageButton);
+
         autoReturnButton = PackagedProviderTextureButton.autoReturn(
                 menu::clientToggleAutoReturn);
         autoReturnButton.setTooltipOn(List.of(
@@ -47,10 +58,19 @@ public class PackagedPatternProviderScreen
                 Component.translatable("ae2ltpp.gui.auto_return.off")));
         addToLeftToolbar(autoReturnButton);
 
+        modeButton = PackagedProviderTextureButton.providerMode(menu::clientToggleMode);
+        modeButton.setTooltipOff(List.of(Component.translatable("ae2lt.gui.provider_mode.normal")));
+        modeButton.setTooltipOn(List.of(Component.translatable("ae2lt.gui.provider_mode.wireless")));
+        if (menu.isModeSwitchVisible()) {
+            addToLeftToolbar(modeButton);
+        }
+
         var adapterSlot = menu.getAdapterSlot();
         if (adapterSlot != null) {
             widgets.add("adapterCard", new UpgradesPanel(List.of(adapterSlot), List::of));
         }
+        widgets.add("machineRecognition", new MachineRecognitionWidget(menu));
+        widgets.add("wirelessConnectionHint", new WirelessConnectionHintWidget(menu));
     }
 
     @Override
@@ -65,6 +85,7 @@ public class PackagedPatternProviderScreen
     protected void init() {
         super.init();
         hideUnsupportedToolbarButtons();
+        PatternSlotPages.alignSlots(menu.getSlots(SlotSemantics.ENCODED_PATTERN));
     }
 
     private void hideUnsupportedToolbarButtons() {
@@ -73,13 +94,10 @@ public class PackagedPatternProviderScreen
                 continue;
             }
             boolean hide = PatternProviderToolbarButtonHider
-                    .shouldHideToolbarButtonClassName(widget.getClass().getName());
+                    .shouldHideToolbarButton(widget);
             if (widget instanceof SettingToggleButton<?> settingButton) {
                 var setting = settingButton.getSetting();
-                hide |= setting == Settings.BLOCKING_MODE
-                        || (setting != null
-                        && PatternProviderToolbarButtonHider
-                                .shouldHideToolbarButtonSettingName(setting.getName()));
+                hide |= setting == Settings.BLOCKING_MODE;
             }
             if (hide) {
                 widget.visible = false;
@@ -95,5 +113,29 @@ public class PackagedPatternProviderScreen
                 "dialog_title",
                 Component.translatable(menu.getTitleTranslationKey()));
         autoReturnButton.setState(menu.isAutoReturnEnabled());
+        modeButton.setState(menu.isWirelessMode());
+        menu.showPage(menu.currentPage);
+        setTextContent("interface_config", Component.empty());
+        setTextContent("interface_stored_items", Component.translatable("gui.ae2.ReturnInventory"));
+        pageButton.setPage(menu.currentPage, menu.getTotalPages());
+    }
+
+    @Override
+    public void drawFG(GuiGraphicsExtractor graphics, int offsetX, int offsetY, int mouseX, int mouseY) {
+        super.drawFG(graphics, offsetX, offsetY, mouseX, mouseY);
+        if (menu.getTotalPages() > 1) {
+            String pageText = (menu.currentPage + 1) + "/" + menu.getTotalPages();
+            graphics.text(font, pageText, (imageWidth - font.width(pageText)) / 2, 30, 0xFF404040, false);
+        }
+    }
+
+    @Override
+    public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
+        if (menu.getTotalPages() > 1 && mouseX >= leftPos + 8 && mouseX < leftPos + 170
+                && mouseY >= topPos + 28 && mouseY < topPos + 114
+                && PageInput.handleScroll(scrollY, menu::clientPrevPage, menu::clientNextPage)) {
+            return true;
+        }
+        return super.mouseScrolled(mouseX, mouseY, scrollX, scrollY);
     }
 }

@@ -1,5 +1,6 @@
 package com.moakiee.ae2lt.packaged.logic.multiblock.binding;
 
+import java.lang.ref.WeakReference;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.Map;
@@ -7,6 +8,7 @@ import java.util.Map;
 import org.jetbrains.annotations.Nullable;
 
 import appeng.api.crafting.IPatternDetails;
+import net.minecraft.world.item.crafting.RecipeMap;
 
 /**
  * Lazy cache of {@link PatternBinding} for each pattern slot.
@@ -17,7 +19,7 @@ import appeng.api.crafting.IPatternDetails;
  *   <li>pattern slot edited &mdash; {@link #invalidateAll()} from {@code updatePatterns}</li>
  *   <li>neighbor block changed &mdash; {@link #invalidateAll()} from {@code onNeighborChanged}</li>
  *   <li>wireless connection list changed &mdash; {@link #invalidateAll()} from {@code onHostStateChanged}</li>
- *   <li>recipe table reloaded &mdash; {@link #invalidateAll()} from {@code RecipesUpdatedEvent}</li>
+ *   <li>recipe map replaced &mdash; invalidate both matches and misses before the next lookup</li>
  * </ul>
  *
  * <p>The cache stores {@code PatternBinding} objects (which may be empty
@@ -34,6 +36,18 @@ public final class PatternBindingTable {
     private static final long NEGATIVE_BINDING_TTL_TICKS = 40;
 
     private final Map<IPatternDetails, PatternBinding> bindings = new IdentityHashMap<>();
+
+    private WeakReference<RecipeMap> recipeMap;
+
+    public void refreshRecipes(RecipeMap current) {
+        if (recipeMap != null && recipeMap.refersTo(current)) {
+            return;
+        }
+        if (recipeMap != null) {
+            invalidateAll();
+        }
+        recipeMap = new WeakReference<>(current);
+    }
 
     @Nullable
     public PatternBinding get(IPatternDetails pattern) {

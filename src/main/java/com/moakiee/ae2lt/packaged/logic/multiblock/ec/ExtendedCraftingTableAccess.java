@@ -26,7 +26,6 @@ final class ExtendedCraftingTableAccess {
     private static volatile @Nullable Method tableInputOfMethod;
     private static volatile @Nullable Method tableInputTopMethod;
     private static volatile @Nullable Method tableInputLeftMethod;
-    private static volatile @Nullable Method shapedRecipeWidthMethod;
 
     static boolean isSupportedTable(Object o) {
         ensureLookup();
@@ -84,24 +83,6 @@ final class ExtendedCraftingTableAccess {
         }
     }
 
-    @Nullable
-    static Integer recipeWidth(Object recipe) {
-        ensureLookup();
-        if (shapedRecipeWidthMethod == null) {
-            return null;
-        }
-        try {
-            if (!shapedRecipeWidthMethod.getDeclaringClass().isInstance(recipe)) {
-                return null;
-            }
-            var value = shapedRecipeWidthMethod.invoke(recipe);
-            return value instanceof Integer i ? i : null;
-        } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
-            CompatibilityDiagnostics.failure(ExtendedCraftingTableAccess.class, "recipeWidth", ignored);
-            return null;
-        }
-    }
-
     private static void ensureLookup() {
         if (lookupDone) {
             return;
@@ -133,8 +114,5 @@ final class ExtendedCraftingTableAccess {
         tableInputOfMethod = tableInputClass.getMethod("of", int.class, int.class, List.class, int.class);
         tableInputTopMethod = tableInputClass.getMethod("top");
         tableInputLeftMethod = tableInputClass.getMethod("left");
-
-        var shapedRecipeClass = Class.forName("com.blakebr0.extendedcrafting.crafting.recipe.ShapedTableRecipe");
-        shapedRecipeWidthMethod = shapedRecipeClass.getMethod("getWidth");
     }
 }

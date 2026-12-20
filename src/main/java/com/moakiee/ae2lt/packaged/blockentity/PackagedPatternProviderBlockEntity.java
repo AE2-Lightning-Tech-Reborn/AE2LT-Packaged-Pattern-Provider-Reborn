@@ -6,24 +6,26 @@ import org.jetbrains.annotations.Nullable;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
-import net.minecraft.core.HolderLookup;
 import net.minecraft.core.component.DataComponentMap;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
-import net.minecraft.nbt.Tag;
+import net.minecraft.nbt.ListTag;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.world.level.Level;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.storage.ValueInput;
 import net.minecraft.world.level.storage.ValueOutput;
 
-import appeng.api.stacks.AEItemKey;
 import appeng.api.networking.IGridNodeListener;
+import appeng.api.networking.crafting.ICraftingRequester;
+import appeng.api.stacks.AEItemKey;
 import appeng.blockentity.grid.AENetworkedBlockEntity;
 import appeng.helpers.patternprovider.PatternProviderLogic;
 import appeng.menu.ISubMenu;
@@ -33,19 +35,21 @@ import appeng.util.SettingsFrom;
 import appeng.util.inv.AppEngInternalInventory;
 import appeng.util.inv.InternalInventoryHost;
 
+import com.moakiee.ae2lt.api.compat.ValueIO;
 import com.moakiee.ae2lt.api.frequency.FrequencyApi;
 import com.moakiee.ae2lt.api.frequency.FrequencyBindingAccess;
 import com.moakiee.ae2lt.api.frequency.FrequencyBindingHost;
 import com.moakiee.ae2lt.api.pattern.PatternProviderUiProfile;
-import com.moakiee.ae2lt.api.compat.ValueIO;
 import com.moakiee.ae2lt.packaged.item.MultiblockAdapterItem;
+import com.moakiee.ae2lt.packaged.item.ResonantPackagedCoreItem;
+import com.moakiee.ae2lt.packaged.logic.PackagedCoreBootstrap;
+import com.moakiee.ae2lt.packaged.logic.PackagedCoreOrder;
 import com.moakiee.ae2lt.packaged.logic.PackagedPatternProviderLogic;
 import com.moakiee.ae2lt.packaged.logic.multiblock.AdapterPersistentScope;
 import com.moakiee.ae2lt.packaged.logic.multiblock.MultiblockAdapterRegistry;
 import com.moakiee.ae2lt.packaged.menu.PackagedPatternProviderMenu;
-import com.moakiee.ae2lt.packaged.registry.PPBlockEntities;
-import com.moakiee.ae2lt.packaged.registry.PPBlocks;
 import com.moakiee.ae2lt.packaged.patternprovider.StablePatternProviderBlockEntity;
+import com.moakiee.ae2lt.packaged.registry.PPBlockEntities;
 
 public class PackagedPatternProviderBlockEntity extends StablePatternProviderBlockEntity
         implements FrequencyBindingHost, PatternProviderUiProfile, AdapterPersistentScope {
@@ -64,17 +68,39 @@ public class PackagedPatternProviderBlockEntity extends StablePatternProviderBlo
      */
     private final java.util.HashMap<String, java.util.HashSet<Long>> adapterFlags = new java.util.HashMap<>();
 
+    // Links must survive temporarily removing their core.
+    private static final String TAG_RESONANT_ANCHORS = "ae2ltpp_resonant_anchors";
+    private final java.util.Map<Long, Identifier> resonantAnchorBlocks = new java.util.HashMap<>();
+
+    private final PackagedCoreOrder coreOrder = new PackagedCoreOrder(this);
     private final ProviderMode fixedProviderMode;
     private final FrequencyBindingAccess frequencyBinding = FrequencyApi.createBinding(this);
 
     @Override
     public boolean acceptsWirelessTarget(Level targetLevel, BlockPos pos) {
         if (!isWirelessProvider() || !(targetLevel instanceof ServerLevel serverLevel)
-                || !targetLevel.isLoaded(pos)) return false;
-        var core = adapterInv.getStackInSlot(0);
-        if (!(core.getItem() instanceof MultiblockAdapterItem)) return false;
+                || !targetLevel.isLoaded(pos)) {
+            return false;
+        }
+        var core = getInstalledAdapterStack();
+        if (core.getItem() instanceof ResonantPackagedCoreItem) {
+            var layout = ResonantPackagedCoreItem.layout(core);
+            return layout != null && !pos.equals(getBlockPos()) && layout.matchesAnchor(targetLevel.getBlockState(pos));
+        }
         var adapter = MultiblockAdapterRegistry.find(serverLevel, pos, serverLevel.getBlockEntity(pos));
-        return adapter != null && MultiblockAdapterItem.stackCovers(core, adapter.requiredAdapterId(serverLevel, pos));
+        if (adapter == null) {
+            return false;
+        }
+        var required = adapter.requiredAdapterId(serverLevel, pos);
+        if (MultiblockAdapterItem.stackCovers(core, required)) {
+            return true;
+        }
+        return getLogic().getAvailablePatterns().stream().anyMatch(pattern ->
+                PackagedCoreBootstrap.allows(pattern, required) && adapter.bind(serverLevel, pos, pattern) != null);
+    }
+
+    public PackagedCoreOrder getCoreOrder() {
+        return coreOrder;
     }
 
     @Override
@@ -85,12 +111,52 @@ public class PackagedPatternProviderBlockEntity extends StablePatternProviderBlo
 
     @Override
     public boolean addOrUpdateConnection(ResourceKey<Level> dimension, BlockPos pos, Direction boundFace) {
-        return level != null && level.dimension().equals(dimension) && acceptsWirelessTarget(level, pos)
-                && super.addOrUpdateConnection(dimension, pos, boundFace);
+        if (level == null || !level.dimension().equals(dimension) || !acceptsWirelessTarget(level, pos)
+                || !super.addOrUpdateConnection(dimension, pos, boundFace)) {
+            return false;
+        }
+        var layout = ResonantPackagedCoreItem.layout(getInstalledAdapterStack());
+        if (layout != null) {
+            resonantAnchorBlocks.put(pos.asLong(), layout.anchorBlock());
+        } else {
+            resonantAnchorBlocks.remove(pos.asLong());
+        }
+        saveChanges();
+        return true;
+    }
+
+    @Override
+    public boolean removeConnection(ResourceKey<Level> dimension, BlockPos pos) {
+        if (!super.removeConnection(dimension, pos)) {
+            return false;
+        }
+        resonantAnchorBlocks.remove(pos.asLong());
+        return true;
+    }
+
+    @Override
+    public int pruneInvalidConnections(int maxChecks) {
+        int removed = super.pruneInvalidConnections(maxChecks);
+        if (removed > 0) {
+            pruneAnchorRecords();
+        }
+        return removed;
+    }
+
+    private void pruneAnchorRecords() {
+        var positions = new java.util.HashSet<Long>();
+        for (var connection : getConnections()) {
+            positions.add(connection.pos().asLong());
+        }
+        resonantAnchorBlocks.keySet().retainAll(positions);
     }
 
     @Override
     protected boolean isWirelessTargetPresent(ServerLevel targetLevel, BlockPos pos) {
+        var recorded = resonantAnchorBlocks.get(pos.asLong());
+        if (recorded != null) {
+            return recorded.equals(BuiltInRegistries.BLOCK.getKey(targetLevel.getBlockState(pos).getBlock()));
+        }
         return MultiblockAdapterRegistry.find(targetLevel, pos, targetLevel.getBlockEntity(pos)) != null;
     }
 
@@ -137,6 +203,7 @@ public class PackagedPatternProviderBlockEntity extends StablePatternProviderBlo
                                                 ProviderMode fixedProviderMode) {
         super(type, pos, blockState);
         this.fixedProviderMode = fixedProviderMode;
+        getMainNode().addService(ICraftingRequester.class, coreOrder);
         sanitizePackagedModes();
     }
 
@@ -172,6 +239,7 @@ public class PackagedPatternProviderBlockEntity extends StablePatternProviderBlo
     @Override
     protected void serverTickAdditional(ServerLevel level) {
         frequencyBinding.serverTick();
+        coreOrder.tick();
     }
 
     @Override
@@ -208,12 +276,12 @@ public class PackagedPatternProviderBlockEntity extends StablePatternProviderBlo
 
     @Override
     public ProviderMode getProviderMode() {
-        return fixedProviderMode();
+        return isProviderModeSwitchable() ? super.getProviderMode() : fixedProviderMode();
     }
 
     @Override
     public void setProviderMode(ProviderMode providerMode) {
-        super.setProviderMode(fixedProviderMode());
+        super.setProviderMode(isProviderModeSwitchable() ? providerMode : fixedProviderMode());
     }
 
     @Override
@@ -229,7 +297,7 @@ public class PackagedPatternProviderBlockEntity extends StablePatternProviderBlo
 
     @Override
     public EnumSet<Direction> getTargets() {
-        if (fixedProviderMode() == ProviderMode.WIRELESS) {
+        if (getProviderMode() == ProviderMode.WIRELESS) {
             return EnumSet.noneOf(Direction.class);
         }
         return EnumSet.allOf(Direction.class);
@@ -260,9 +328,13 @@ public class PackagedPatternProviderBlockEntity extends StablePatternProviderBlo
         return true;
     }
 
+    public boolean isProviderModeSwitchable() {
+        return false;
+    }
+
     @Override
     public boolean ae2lt$isModeSwitchVisible() {
-        return false;
+        return isProviderModeSwitchable();
     }
 
     @Override
@@ -290,10 +362,21 @@ public class PackagedPatternProviderBlockEntity extends StablePatternProviderBlo
         super.loadTag(input);
         CompoundTag data = ValueIO.readableTag(input);
         frequencyBinding.load(data);
+        coreOrder.load(input);
         sanitizePackagedModes();
         if (data.contains(TAG_ADAPTER_INV)) {
             adapterInv.readFromNBT(input, TAG_ADAPTER_INV);
         }
+        resonantAnchorBlocks.clear();
+        for (var entry : data.getListOrEmpty(TAG_RESONANT_ANCHORS)) {
+            if (entry instanceof CompoundTag anchor && anchor.contains("pos")) {
+                var id = Identifier.tryParse(anchor.getStringOr("block", ""));
+                if (id != null) {
+                    resonantAnchorBlocks.put(anchor.getLongOr("pos", 0L), id);
+                }
+            }
+        }
+        pruneAnchorRecords();
         adapterFlags.clear();
         if (data.contains(TAG_ADAPTER_FLAGS)) {
             var flagsTag = data.getCompoundOrEmpty(TAG_ADAPTER_FLAGS);
@@ -316,7 +399,18 @@ public class PackagedPatternProviderBlockEntity extends StablePatternProviderBlo
         super.saveAdditional(output);
         CompoundTag data = ValueIO.writableTag(output);
         frequencyBinding.save(data);
+        coreOrder.save(output);
         adapterInv.writeToNBT(output, TAG_ADAPTER_INV);
+        if (!resonantAnchorBlocks.isEmpty()) {
+            var anchors = new ListTag();
+            resonantAnchorBlocks.forEach((pos, id) -> {
+                var anchor = new CompoundTag();
+                anchor.putLong("pos", pos);
+                anchor.putString("block", id.toString());
+                anchors.add(anchor);
+            });
+            data.put(TAG_RESONANT_ANCHORS, anchors);
+        }
         if (!adapterFlags.isEmpty()) {
             var flagsTag = new CompoundTag();
             for (var entry : adapterFlags.entrySet()) {
@@ -370,6 +464,7 @@ public class PackagedPatternProviderBlockEntity extends StablePatternProviderBlo
                                     BlockPos pos,
                                     java.util.List<ItemStack> drops) {
         super.addAdditionalDrops(level, pos, drops);
+        coreOrder.addDrops(drops);
         var card = adapterInv.getStackInSlot(0);
         if (!card.isEmpty()) {
             drops.add(card.copy());
@@ -409,12 +504,12 @@ public class PackagedPatternProviderBlockEntity extends StablePatternProviderBlo
 
     @Override
     public ItemStack getMainMenuIcon() {
-        return new ItemStack(PPBlocks.PACKAGED_PATTERN_PROVIDER.get());
+        return new ItemStack(getItemFromBlockEntity());
     }
 
     @Override
     public AEItemKey getTerminalIcon() {
-        return AEItemKey.of(PPBlocks.PACKAGED_PATTERN_PROVIDER.get());
+        return AEItemKey.of(getItemFromBlockEntity());
     }
 
     @Override
@@ -432,7 +527,7 @@ public class PackagedPatternProviderBlockEntity extends StablePatternProviderBlo
 
     @Override
     protected Item getItemFromBlockEntity() {
-        return PPBlocks.PACKAGED_PATTERN_PROVIDER.get().asItem();
+        return getBlockState().getBlock().asItem();
     }
 
     protected ProviderMode fixedProviderMode() {
@@ -440,7 +535,7 @@ public class PackagedPatternProviderBlockEntity extends StablePatternProviderBlo
     }
 
     private void sanitizePackagedModes() {
-        super.setProviderMode(fixedProviderMode());
+        super.setProviderMode(getProviderMode());
         if (super.getReturnMode() == ReturnMode.EJECT) {
             super.setReturnMode(ReturnMode.OFF);
         }

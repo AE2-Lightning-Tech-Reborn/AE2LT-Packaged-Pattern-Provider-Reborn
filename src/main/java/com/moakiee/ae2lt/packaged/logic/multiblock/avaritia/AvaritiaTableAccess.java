@@ -17,8 +17,6 @@ final class AvaritiaTableAccess {
             "committee.nova.mods.avaritia.api.common.tile.BaseInventoryTileEntity";
     private static final String TIER_INPUT_CLASS =
             "committee.nova.mods.avaritia.api.common.crafting.TierInput";
-    private static final String SHAPED_RECIPE_CLASS =
-            "committee.nova.mods.avaritia.common.crafting.recipe.ShapedTableCraftingRecipe";
     private static final String TIER_RECIPE_CLASS =
             "committee.nova.mods.avaritia.api.common.crafting.ITierCraftingRecipe";
 
@@ -28,7 +26,6 @@ final class AvaritiaTableAccess {
     private static volatile @Nullable Method tierInputOfMethod;
     private static volatile @Nullable Method tierInputTopMethod;
     private static volatile @Nullable Method tierInputLeftMethod;
-    private static volatile @Nullable Method shapedRecipeWidthMethod;
     private static volatile @Nullable Method recipeTierMethod;
     private static volatile @Nullable Method recipeHasRequiredTierMethod;
 
@@ -95,24 +92,6 @@ final class AvaritiaTableAccess {
         }
     }
 
-    @Nullable
-    static Integer recipeWidth(Object recipe) {
-        ensureLookup();
-        if (shapedRecipeWidthMethod == null) {
-            return null;
-        }
-        try {
-            if (!shapedRecipeWidthMethod.getDeclaringClass().isInstance(recipe)) {
-                return null;
-            }
-            var value = shapedRecipeWidthMethod.invoke(recipe);
-            return value instanceof Integer i ? i : null;
-        } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
-            CompatibilityDiagnostics.failure(AvaritiaTableAccess.class, "recipeWidth", ignored);
-            return null;
-        }
-    }
-
     static int recipeTier(Object recipe) {
         ensureLookup();
         if (recipeTierMethod == null
@@ -174,8 +153,6 @@ final class AvaritiaTableAccess {
         tierInputTopMethod = tierInputClass.getMethod("top");
         tierInputLeftMethod = tierInputClass.getMethod("left");
 
-        var shapedRecipeClass = Class.forName(SHAPED_RECIPE_CLASS);
-        shapedRecipeWidthMethod = shapedRecipeClass.getMethod("getWidth");
 
         var tierRecipeClass = Class.forName(TIER_RECIPE_CLASS);
         recipeTierMethod = tierRecipeClass.getMethod("getTier");

@@ -47,8 +47,6 @@ final class AdapterRefactorProbe {
                 Map.entry("ma.AwakeningAltarAccess", "getEssencesMethod"),
                 Map.entry("ec.ExtendedCraftingTableAccess", "tableInputOfMethod"),
                 Map.entry("ec.ExtendedCraftingCombinationAccess", "getInputMethod"),
-                Map.entry("ec.ExtendedCraftingEnderCrafterAccess", "shapedWidthMethod"),
-                Map.entry("ec.ExtendedCraftingFluxCrafterAccess", "shapedWidthMethod"),
                 Map.entry("avaritia.AvaritiaTableAccess", "tierInputOfMethod"),
                 Map.entry("avaritia.AvaritiaExtremeSmithingAccess", "inputConstructor"),
                 Map.entry("aa.ActuallyAdditionsEmpowererAccess", "recipeMatchesMethod"),

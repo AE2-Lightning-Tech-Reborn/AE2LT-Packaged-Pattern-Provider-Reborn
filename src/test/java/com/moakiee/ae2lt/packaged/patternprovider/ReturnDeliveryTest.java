@@ -1,0 +1,96 @@
+package com.moakiee.ae2lt.packaged.patternprovider;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+import java.util.List;
+import java.util.Set;
+
+import appeng.api.config.Actionable;
+import appeng.api.config.PowerMultiplier;
+import appeng.api.networking.IGrid;
+import appeng.api.networking.IManagedGridNode;
+import appeng.api.networking.energy.IEnergyService;
+import appeng.api.stacks.AEItemKey;
+import appeng.api.stacks.AEKeyTypes;
+import appeng.api.stacks.GenericStack;
+import com.moakiee.ae2lt.packaged.logic.multiblock.binding.PendingOutputBuffer;
+import net.minecraft.world.item.Items;
+import org.junit.jupiter.api.Test;
+
+class ReturnDeliveryTest {
+    private final AEItemKey key = AEItemKey.of(Items.IRON_INGOT);
+    private final StablePatternProviderLogic logic = mock(StablePatternProviderLogic.class);
+    private final StablePatternProviderBlockEntity host = mock(StablePatternProviderBlockEntity.class);
+    private final IEnergyService energy = mock(IEnergyService.class);
+    private final UnlimitedPatternProviderReturnInventory inventory;
+    private final InsertOnlyPatternProviderReturnInventory view;
+    private final PendingOutputBuffer pending = new PendingOutputBuffer();
+
+    ReturnDeliveryTest() {
+        doCallRealMethod().when(logic).onReturnInventoryChanged();
+        when(logic.getProviderHost()).thenReturn(host);
+        var node = mock(IManagedGridNode.class);
+        var grid = mock(IGrid.class);
+        when(logic.getGridNode()).thenReturn(node);
+        when(node.getGrid()).thenReturn(grid);
+        when(grid.getEnergyService()).thenReturn(energy);
+        try (var types = mockStatic(AEKeyTypes.class)) {
+            types.when(AEKeyTypes::getAll).thenReturn(Set.of(key.getType()));
+            inventory = UnlimitedPatternProviderReturnInventory.create(logic::onReturnInventoryChanged, null);
+        }
+        view = new InsertOnlyPatternProviderReturnInventory(inventory, logic);
+        pending.enqueue(List.of(new GenericStack(key, 10)));
+    }
+
+    private void flush() {
+        pending.deliver(stack -> view.insert(0, stack.what(), stack.amount(), Actionable.MODULATE));
+    }
+
+    @Test
+    void energySimulationFailureDoesNotTouchTheReturnInventory() {
+        when(energy.extractAEPower(anyDouble(), eq(Actionable.SIMULATE), any())).thenThrow(new IllegalStateException());
+        flush();
+        assertEquals(List.of(new GenericStack(key, 10)), pending.snapshot());
+        assertTrue(inventory.isEmpty());
+        verify(energy).extractAEPower(3D, Actionable.SIMULATE, PowerMultiplier.CONFIG);
+        verify(energy, never()).extractAEPower(anyDouble(), eq(Actionable.MODULATE), any());
+    }
+
+    @Test
+    void failedDebitDoesNotReplayAnAcceptedReturn() {
+        when(energy.extractAEPower(anyDouble(), eq(Actionable.SIMULATE), any())).thenReturn(1D, 2D);
+        when(energy.extractAEPower(anyDouble(), eq(Actionable.MODULATE), any())).thenThrow(new IllegalStateException());
+        flush();
+        assertEquals(4, inventory.getAmount(0));
+        assertEquals(List.of(new GenericStack(key, 6)), pending.snapshot());
+        flush();
+        assertFalse(pending.hasPending());
+        flush();
+        assertEquals(10, inventory.getAmount(0));
+        verify(energy).extractAEPower(1D, Actionable.MODULATE, PowerMultiplier.CONFIG);
+        verify(energy).extractAEPower(2D, Actionable.MODULATE, PowerMultiplier.CONFIG);
+    }
+
+    @Test
+    void hostNotificationsCannotInvalidateACommittedStack() {
+        doThrow(new IllegalStateException()).when(logic).alertGridTick();
+        doThrow(new IllegalStateException()).when(host).saveChanges();
+        when(energy.extractAEPower(anyDouble(), eq(Actionable.SIMULATE), any())).thenReturn(3D);
+        flush();
+        flush();
+        assertEquals(10, inventory.getAmount(0));
+        assertFalse(pending.hasPending());
+        verify(host).saveChanges();
+        verify(energy).extractAEPower(3D, Actionable.MODULATE, PowerMultiplier.CONFIG);
+    }
+
+    @Test
+    void externalSimulationNeitherChargesNorInserts() {
+        when(energy.extractAEPower(anyDouble(), eq(Actionable.SIMULATE), any())).thenReturn(1D);
+        assertEquals(4, view.insert(0, key, 10, Actionable.SIMULATE));
+        assertTrue(inventory.isEmpty());
+        verify(energy, never()).extractAEPower(anyDouble(), eq(Actionable.MODULATE), any());
+    }
+}

@@ -98,6 +98,8 @@ public final class AdapterIds {
     public static final Identifier AVARITIA_EXTREME_SMITHING =
             id("avaritia/extreme_smithing_packaged_core");
 
+    public static final Identifier RESONANT = id("ae2cs/resonant_packaged_core");
+
     public static final Identifier CHISELING = id("chiseling/conversion_packaged_core");
 
     public static final Identifier RECHISELED = id("rechiseled/chiseling_packaged_core");

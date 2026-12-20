@@ -1,6 +1,7 @@
 package com.moakiee.ae2lt.packaged.logic.multiblock;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
@@ -10,8 +11,6 @@ import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.Test;
 
 import net.minecraft.core.BlockPos;
-import net.minecraft.nbt.CompoundTag;
-import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.tags.TagKey;
@@ -22,6 +21,8 @@ import appeng.api.config.Actionable;
 import appeng.api.stacks.AEKey;
 import appeng.api.stacks.AEKeyType;
 import appeng.api.stacks.GenericStack;
+
+import com.moakiee.ae2lt.packaged.logic.multiblock.binding.PendingOutputBuffer;
 
 class DispatchExecutorCommitCompensationTest {
     @Test
@@ -34,6 +35,21 @@ class DispatchExecutorCommitCompensationTest {
         });
         assertTrue(DispatchExecutor.execute(new DispatchPlan(List.of(t), null), null, retained::addAll).failure());
         assertEquals(0, mutations.get()); assertTrue(retained.isEmpty());
+    }
+
+    @Test
+    void oversizedSimulationReceiptNeverReachesModulation() {
+        var writes = new AtomicLong();
+        var target = target(3, (stack, mode) -> {
+            if (mode == Actionable.MODULATE) {
+                writes.incrementAndGet();
+            }
+            return stack.amount() + 1;
+        });
+        var pending = new PendingOutputBuffer();
+        assertTrue(DispatchExecutor.execute(new DispatchPlan(List.of(target), null), null, pending::enqueue).failure());
+        assertEquals(0, writes.get());
+        assertFalse(pending.hasPending());
     }
 
     @Test
@@ -65,14 +81,65 @@ class DispatchExecutorCommitCompensationTest {
     }
 
     @Test
-    void partialInsertionRecoversReceiptAndRetainsAllUnvisitedInputs() {
+    void fullyRecoveredPartialInsertionLeavesTheWholeHolderWithCpu() {
         var retained = new ArrayList<GenericStack>(); var commit = new AtomicLong();
         var t = target(5,(s,m) -> m == Actionable.SIMULATE ? s.amount() : 2L);
         var next = target(4,(s,m) -> {if(m == Actionable.MODULATE) throw new AssertionError("must not visit");return s.amount();});
         var plan = new DispatchPlan(List.of(t,next),commit::incrementAndGet,
                 (receipts,recover) -> {assertEquals(1,receipts.size());assertEquals(2,receipts.getFirst().stack().amount());recover.accept(stack(2));});
-        assertTrue(DispatchExecutor.execute(plan,null,retained::addAll).success());
-        assertEquals(0,commit.get()); assertEquals(9,retained.stream().mapToLong(GenericStack::amount).sum());
+        assertTrue(DispatchExecutor.execute(plan, null, retained::addAll).failure());
+        assertEquals(0, commit.get());
+        assertTrue(retained.isEmpty());
+    }
+
+    @Test
+    void partiallyRecoveredShortWriteReturnsOnlyConfirmedAndUntouchedAmounts() {
+        var retained = new ArrayList<GenericStack>();
+        var first = target(5, (s, m) -> m == Actionable.SIMULATE ? s.amount() : 2L);
+        var next = target(4, (s, m) -> s.amount());
+        var plan = new DispatchPlan(List.of(first, next), null, (receipts, sink) -> sink.accept(stack(1)));
+        assertTrue(DispatchExecutor.execute(plan, null, retained::addAll).success());
+        assertEquals(List.of(stack(1), stack(3), stack(4)), retained);
+    }
+
+    @Test
+    void retryingAnotherLaneAfterRollbackDoesNotAlsoQueueTheSameInputs() {
+        var pending = new PendingOutputBuffer();
+        var machine = new AtomicLong();
+        var first = target(5, (stack, mode) -> {
+            if (mode == Actionable.SIMULATE) {
+                return stack.amount();
+            }
+            machine.addAndGet(2);
+            return 2L;
+        });
+        var rolledBack = new DispatchPlan(List.of(first), null, (receipts, sink) -> {
+            machine.addAndGet(-receipts.getFirst().stack().amount());
+            sink.accept(receipts.getFirst().stack());
+        });
+        var fallback = new DispatchPlan(List.of(target(5, (stack, mode) -> {
+            if (mode == Actionable.MODULATE) {
+                machine.addAndGet(stack.amount());
+            }
+            return stack.amount();
+        })), null);
+        for (var lane : List.of(rolledBack, fallback)) {
+            if (DispatchExecutor.execute(lane, null, pending::enqueue).success()) {
+                break;
+            }
+        }
+        assertEquals(5L, machine.get());
+        assertFalse(pending.hasPending());
+    }
+
+    @Test
+    void saturationCannotHideAnUnrecoveredStack() {
+        var target = target(1, (s, m) -> s.amount());
+        var receipts = List.of(new AcceptedInsertion(target, stack(Long.MAX_VALUE)),
+                new AcceptedInsertion(target, stack(1)));
+        var recovery = InsertionRecovery.compensate((r, sink) -> sink.accept(stack(Long.MAX_VALUE)), receipts);
+        assertEquals(java.math.BigInteger.ONE, recovery.outstanding().get(KEY));
+        assertFalse(recovery.complete());
     }
 
     @Test

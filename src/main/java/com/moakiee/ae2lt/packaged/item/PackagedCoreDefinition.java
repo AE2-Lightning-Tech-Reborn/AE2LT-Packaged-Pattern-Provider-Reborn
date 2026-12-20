@@ -58,6 +58,7 @@ public record PackagedCoreDefinition(
             core("avaritia_end_table_packaged_core", AVARITIA, "end_crafting_table"),
             core("avaritia_extreme_table_packaged_core", AVARITIA, "extreme_crafting_table"),
             core("avaritia_extreme_smithing_packaged_core", AVARITIA, "extreme_smithing_table"),
+            core("resonant_packaged_core", "ae2cs", "resonating_pattern_provider"),
             core("chiseling_packaged_core", "chisel", "chisel"));
 
     public static List<PackagedCoreDefinition> all() {
@@ -103,6 +104,7 @@ public record PackagedCoreDefinition(
             case "avaritia_end_table_packaged_core" -> PPItems.AVARITIA_END_TABLE_ADAPTER;
             case "avaritia_extreme_table_packaged_core" -> PPItems.AVARITIA_EXTREME_TABLE_ADAPTER;
             case "avaritia_extreme_smithing_packaged_core" -> PPItems.AVARITIA_EXTREME_SMITHING_ADAPTER;
+            case "resonant_packaged_core" -> PPItems.RESONANT_ADAPTER;
             case "chiseling_packaged_core" -> PPItems.CHISELING_ADAPTER;
             default -> throw new IllegalStateException("Unknown packaged core item id: " + itemId);
         };

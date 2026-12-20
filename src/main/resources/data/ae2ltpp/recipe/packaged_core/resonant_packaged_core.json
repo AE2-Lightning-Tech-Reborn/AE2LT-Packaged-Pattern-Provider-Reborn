@@ -1,0 +1,21 @@
+{
+  "neoforge:conditions": [
+    {
+      "type": "neoforge:mod_loaded",
+      "modid": "ae2cs"
+    },
+    {
+      "type": "neoforge:registered",
+      "value": "ae2cs:resonating_pattern_provider"
+    }
+  ],
+  "type": "minecraft:crafting_shapeless",
+  "ingredients": [
+    "ae2ltpp:basic_packaged_core",
+    "ae2cs:resonating_pattern_provider"
+  ],
+  "result": {
+    "id": "ae2ltpp:resonant_packaged_core",
+    "count": 1
+  }
+}

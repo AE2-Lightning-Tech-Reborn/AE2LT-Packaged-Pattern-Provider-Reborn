@@ -2,13 +2,12 @@ package com.moakiee.ae2lt.packaged.registry;
 
 import java.util.function.Function;
 
-import net.minecraft.world.item.BlockItem;
-import net.minecraft.world.item.Item;
 import net.minecraft.world.level.block.Block;
 import net.neoforged.neoforge.registries.DeferredBlock;
 import net.neoforged.neoforge.registries.DeferredRegister;
 
 import com.moakiee.ae2lt.packaged.AE2LTPackagedProvider;
+import com.moakiee.ae2lt.packaged.block.ExtendedPackagedPatternProviderBlock;
 import com.moakiee.ae2lt.packaged.block.PackagedPatternProviderBlock;
 import com.moakiee.ae2lt.packaged.block.WirelessPackagedPatternProviderBlock;
 
@@ -21,6 +20,9 @@ public final class PPBlocks {
 
     public static final DeferredBlock<WirelessPackagedPatternProviderBlock> WIRELESS_PACKAGED_PATTERN_PROVIDER =
             registerBlock("wireless_packaged_pattern_provider", WirelessPackagedPatternProviderBlock::new);
+
+    public static final DeferredBlock<ExtendedPackagedPatternProviderBlock> EXTENDED_PACKAGED_PATTERN_PROVIDER =
+            registerBlock("extended_packaged_pattern_provider", ExtendedPackagedPatternProviderBlock::new);
 
     private PPBlocks() {
     }

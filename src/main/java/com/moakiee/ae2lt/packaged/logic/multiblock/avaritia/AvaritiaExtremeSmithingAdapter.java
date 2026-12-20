@@ -1,22 +1,12 @@
 package com.moakiee.ae2lt.packaged.logic.multiblock.avaritia;
 
-import appeng.api.crafting.IPatternDetails;
-import appeng.api.networking.security.IActionSource;
-import appeng.api.stacks.AEItemKey;
-import appeng.api.stacks.GenericStack;
-import appeng.api.stacks.KeyCounter;
-import com.moakiee.ae2lt.packaged.item.AdapterIds;
-import com.moakiee.ae2lt.packaged.logic.multiblock.DispatchPlan;
-import com.moakiee.ae2lt.packaged.logic.multiblock.UnboundedVirtualCraftingAdapter;
-import com.moakiee.ae2lt.packaged.logic.multiblock.VirtualCraftingResult;
-import com.moakiee.ae2lt.packaged.logic.multiblock.binding.BindingMode;
-import com.moakiee.ae2lt.packaged.logic.multiblock.binding.BindingResult;
-import com.moakiee.ae2lt.packaged.patternprovider.AllowedOutputFilter;
-import com.moakiee.ae2lt.packaged.patternprovider.OverloadPatternSemantics;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Objects;
+
+import org.jetbrains.annotations.Nullable;
+
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
@@ -24,10 +14,25 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.crafting.Recipe;
 import net.minecraft.world.item.crafting.RecipeHolder;
 import net.minecraft.world.item.crafting.RecipeInput;
-import net.minecraft.world.item.crafting.RecipeType;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.neoforged.fml.ModList;
-import org.jetbrains.annotations.Nullable;
+
+import appeng.api.crafting.IPatternDetails;
+import appeng.api.networking.security.IActionSource;
+import appeng.api.stacks.AEItemKey;
+import appeng.api.stacks.GenericStack;
+import appeng.api.stacks.KeyCounter;
+
+import com.moakiee.ae2lt.packaged.item.AdapterIds;
+import com.moakiee.ae2lt.packaged.logic.multiblock.DispatchPlan;
+import com.moakiee.ae2lt.packaged.logic.multiblock.UnboundedVirtualCraftingAdapter;
+import com.moakiee.ae2lt.packaged.logic.multiblock.VirtualCraftingResult;
+import com.moakiee.ae2lt.packaged.logic.multiblock.binding.BindingMode;
+import com.moakiee.ae2lt.packaged.logic.multiblock.binding.BindingResult;
+import com.moakiee.ae2lt.packaged.logic.multiblock.shared.TableCraftingSupport.BoundRecipe;
+import com.moakiee.ae2lt.packaged.logic.multiblock.shared.TableCraftingSupport;
+import com.moakiee.ae2lt.packaged.patternprovider.AllowedOutputFilter;
+import com.moakiee.ae2lt.packaged.patternprovider.OverloadPatternSemantics;
 
 /**
  * Virtual adapter for Re-Avaritia's Extreme Smithing Table.
@@ -88,27 +93,15 @@ public final class AvaritiaExtremeSmithingAdapter implements UnboundedVirtualCra
     public VirtualCraftingResult planVirtualWithBinding(ServerLevel level, net.minecraft.core.BlockPos mainPos,
                                                         IPatternDetails pattern, KeyCounter[] inputs,
                                                         Object handle, IActionSource source) {
-        if (!(handle instanceof SmithingBindHandle bind)) {
+        if (!(handle instanceof BoundRecipe bind) || !bind.isCurrent(level)) {
             return null;
         }
         if (!recognizesMain(level, mainPos, level.getBlockEntity(mainPos))) {
             return null;
         }
 
-        var available = new LinkedHashMap<AEItemKey, Long>();
-        for (var counter : inputs) {
-            for (var entry : counter) {
-                if (!(entry.getKey() instanceof AEItemKey itemKey)) {
-                    return null;
-                }
-                long amount = entry.getLongValue();
-                if (amount <= 0) {
-                    continue;
-                }
-                available.merge(itemKey, amount, Long::sum);
-            }
-        }
-        if (available.isEmpty()) {
+        var available = TableCraftingSupport.collectInputs(inputs);
+        if (available == null) {
             return null;
         }
 
@@ -147,7 +140,7 @@ public final class AvaritiaExtremeSmithingAdapter implements UnboundedVirtualCra
     }
 
     @Nullable
-    private static SmithingBindHandle searchHandle(ServerLevel level, IPatternDetails pattern) {
+    private static BoundRecipe searchHandle(ServerLevel level, IPatternDetails pattern) {
         var patternOut = pattern.getOutputs().getFirst();
         if (!(patternOut.what() instanceof AEItemKey patternOutKey) || patternOut.amount() <= 0) {
             return null;
@@ -161,13 +154,12 @@ public final class AvaritiaExtremeSmithingAdapter implements UnboundedVirtualCra
             }
             long stackAmount = Math.max(1L, possible[0].amount());
             long multiplier = Math.max(1L, input.getMultiplier());
-            long amount;
             try {
-                amount = Math.multiplyExact(stackAmount, multiplier);
+                long amount = Math.multiplyExact(stackAmount, multiplier);
+                provided.merge(itemKey, amount, Math::addExact);
             } catch (ArithmeticException ignored) {
                 return null;
             }
-            provided.merge(itemKey, amount, Long::sum);
         }
         if (provided.isEmpty()) {
             return null;
@@ -219,7 +211,7 @@ public final class AvaritiaExtremeSmithingAdapter implements UnboundedVirtualCra
                 continue;
             }
 
-            return new SmithingBindHandle(recipe, (int) k);
+            return new BoundRecipe(holder, (int) k);
         }
         return null;
     }
@@ -369,8 +361,6 @@ public final class AvaritiaExtremeSmithingAdapter implements UnboundedVirtualCra
         return Identifier.fromNamespaceAndPath(MOD_ID, path);
     }
 
-    private record SmithingBindHandle(Object recipe, int craftRatio) {
-    }
 
     private record SmithingMatch(ItemStack template, ItemStack base, List<ItemStack> additions) {
         SmithingMatch {

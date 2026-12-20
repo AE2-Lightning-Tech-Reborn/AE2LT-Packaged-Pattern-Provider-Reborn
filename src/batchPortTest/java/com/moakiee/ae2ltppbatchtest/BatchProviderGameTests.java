@@ -2,29 +2,58 @@ package com.moakiee.ae2ltppbatchtest;
 
 import java.util.ArrayList;
 import java.util.List;
+
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.GlobalPos;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.Container;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.block.Blocks;
+import net.neoforged.neoforge.common.util.FakePlayerFactory;
+
+import appeng.api.config.Actionable;
 import appeng.api.config.LockCraftingMode;
 import appeng.api.config.Settings;
 import appeng.api.config.YesNo;
 import appeng.api.crafting.IPatternDetails;
 import appeng.api.crafting.PatternDetailsHelper;
+import appeng.api.networking.crafting.CalculationStrategy;
+import appeng.api.networking.security.IActionSource;
 import appeng.api.stacks.AEItemKey;
 import appeng.api.stacks.GenericStack;
 import appeng.api.stacks.KeyCounter;
+import appeng.blockentity.storage.DriveBlockEntity;
 import appeng.core.definitions.AEBlocks;
+import appeng.core.definitions.AEItems;
+import appeng.menu.SlotSemantics;
+import appeng.menu.me.crafting.CraftConfirmMenu;
+
+import com.moakiee.ae2lt.api.compat.ValueIO;
+import com.moakiee.ae2lt.packaged.blockentity.ExtendedPackagedPatternProviderBlockEntity;
 import com.moakiee.ae2lt.packaged.blockentity.PackagedPatternProviderBlockEntity;
 import com.moakiee.ae2lt.packaged.logic.PackagedPatternProviderLogic;
-import com.moakiee.ae2lt.packaged.registry.PPBlocks;
-import com.moakiee.ae2lt.packaged.registry.PPItems;
+import com.moakiee.ae2lt.packaged.logic.multiblock.DispatchExecutor;
+import com.moakiee.ae2lt.packaged.logic.multiblock.MultiblockAdapterRegistry;
 import com.moakiee.ae2lt.packaged.logic.multiblock.binding.BatchCopies;
 import com.moakiee.ae2lt.packaged.logic.multiblock.binding.PendingBatchInputs;
-import net.minecraft.core.BlockPos;
-import net.minecraft.core.Direction;
-import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.gametest.framework.GameTestHelper;
-import net.minecraft.nbt.CompoundTag;
-import net.minecraft.resources.Identifier;
-import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.Items;
+import com.moakiee.ae2lt.packaged.logic.multiblock.shared.CucumberInventoryAccess;
+import com.moakiee.ae2lt.packaged.logic.resonant.ResonantLayout;
+import com.moakiee.ae2lt.packaged.menu.CoreOrderConfirmation;
+import com.moakiee.ae2lt.packaged.menu.PackagedPatternProviderMenu;
+import com.moakiee.ae2lt.packaged.patternprovider.StablePatternProviderBlockEntity.ProviderMode;
+import com.moakiee.ae2lt.packaged.recipe.CoreUpgradeRecipes;
+import com.moakiee.ae2lt.packaged.registry.PPBlocks;
+import com.moakiee.ae2lt.packaged.registry.PPDataComponents;
+import com.moakiee.ae2lt.packaged.registry.PPItems;
+
+import io.github.lounode.ae2cs.common.init.AECSDataComponents;
+import io.github.lounode.ae2cs.common.me.crafting.EncodedResonatingPattern;
+import io.github.lounode.ae2cs.common.me.crafting.ResonatingPatternDetails;
 
 public final class BatchProviderGameTests {
     public static void ecBatchPreservesRemaindersAndSurvivesReload(GameTestHelper helper) {
@@ -67,6 +96,187 @@ public final class BatchProviderGameTests {
             var empty = new ArrayList<ItemStack>(); logic.addDrops(empty);
             helper.assertTrue(count(empty, Items.DIAMOND) == 0 && count(empty, Items.BUCKET) == 0, "clear does not duplicate pending drops");
             System.out.println("PP_BATCH_EC_PASS copies=70+1 leftover=0 buckets=71 template=unchanged reload=exact controls=single");
+            helper.succeed();
+        });
+    }
+
+    public static void terminalUpgrade(GameTestHelper helper) {
+        var recipes = helper.getLevel().recipeAccess().recipeMap().byType(CoreUpgradeRecipes.TYPE.get());
+        helper.assertTrue(recipes.size() == 6, "six table upgrades must decode");
+        runTerminalOrder(helper, true);
+    }
+
+    public static void terminalInstall(GameTestHelper helper) {
+        runTerminalOrder(helper, false);
+    }
+
+    private static void runTerminalOrder(GameTestHelper helper, boolean upgrade) {
+        var level = helper.getLevel();
+        var pos = helper.absolutePos(new BlockPos(2, 2, 2));
+        level.setBlockAndUpdate(pos, PPBlocks.PACKAGED_PATTERN_PROVIDER.get().defaultBlockState());
+        level.setBlockAndUpdate(pos.west(), AEBlocks.CREATIVE_ENERGY_CELL.block().defaultBlockState());
+        level.setBlockAndUpdate(pos.north(), AEBlocks.DRIVE.block().defaultBlockState());
+        level.setBlockAndUpdate(pos.south(), AEBlocks.CRAFTING_STORAGE_64K.block().defaultBlockState());
+        var drive = (DriveBlockEntity) level.getBlockEntity(pos.north());
+        drive.getInternalInventory().insertItem(0, AEItems.ITEM_CELL_1K.stack(), false);
+        var host = (PackagedPatternProviderBlockEntity) level.getBlockEntity(pos);
+        var logic = (PackagedPatternProviderLogic) host.getLogic();
+        var inputs = new ArrayList<GenericStack>();
+        inputs.add(stack(BuiltInRegistries.ITEM.getValue(id("extendedcrafting:luminessence")), 4));
+        inputs.add(stack(BuiltInRegistries.ITEM.getValue(id("extendedcrafting:black_iron_ingot")), 2));
+        if (upgrade) {
+            host.getAdapterInv().setItemDirect(0, PPItems.EC_BASIC_ADAPTER.toStack());
+            inputs.add(stack(BuiltInRegistries.ITEM.getValue(id("extendedcrafting:advanced_component")), 2));
+        } else {
+            var table = BuiltInRegistries.BLOCK.getValue(id("extendedcrafting:basic_table"));
+            level.setBlockAndUpdate(pos.east(), table.defaultBlockState());
+            inputs.add(stack(BuiltInRegistries.ITEM.getValue(id("extendedcrafting:basic_component")), 2));
+            inputs.add(stack(PPItems.BASIC_PACKAGED_CORE.get(), 1));
+        }
+        int quantity = upgrade ? 1 : 3;
+        var output = upgrade ? PPItems.EC_ADVANCED_ADAPTER.get() : PPItems.EC_BASIC_ADAPTER.get();
+        var result = AEItemKey.of(output);
+        var encoded = PatternDetailsHelper.encodeProcessingPattern(inputs, List.of(new GenericStack(result, 1)));
+        logic.getPatternInv().setItemDirect(0, encoded);
+        helper.runAfterDelay(50, () -> {
+            var grid = host.getMainNode().getGrid();
+            var storage = grid.getStorageService().getInventory();
+            var source = IActionSource.ofMachine(host);
+            for (var input : inputs) {
+                long amount = input.amount() * quantity;
+                long inserted = storage.insert(input.what(), amount, Actionable.MODULATE, source);
+                helper.assertTrue(inserted == amount, "stock core materials");
+            }
+            helper.assertTrue(!grid.getCraftingService().getCpus().isEmpty(), "crafting CPU online");
+            if (upgrade) {
+                helper.assertTrue(!logic.pushPattern(logic.getAvailablePatterns().getFirst(), counters(inputs)),
+                        "no upgrade without the local order");
+            }
+            var player = FakePlayerFactory.getMinecraft(level);
+            var menu = new CraftConfirmMenu(42, player.getInventory(), host);
+            menu.setLocator(appeng.menu.locator.MenuLocators.forBlockEntity(host));
+            helper.assertTrue(menu.planJob(result, quantity, CalculationStrategy.REPORT_MISSING_ITEMS), "plan order");
+            var submitted = new boolean[1];
+            helper.succeedWhen(() -> {
+                if (!submitted[0]) {
+                    menu.broadcastChanges();
+                    helper.assertTrue(menu.getPlan() != null, "waiting for terminal plan");
+                    var state = (CoreOrderConfirmation) menu;
+                    String mode = upgrade ? "upgrade" : "install";
+                    helper.assertTrue(mode.equals(state.ae2ltpp$coreMode()),
+                            "expected " + mode + ", got " + state.ae2ltpp$coreMode());
+                    helper.assertTrue(upgrade == host.getInstalledAdapterStack().is(PPItems.EC_BASIC_ADAPTER.get()),
+                            "planning must preserve the slot");
+                    submitted[0] = true;
+                    menu.startJob();
+                }
+                helper.assertTrue(host.getInstalledAdapterStack().is(output), "waiting for automatic installation");
+                helper.assertTrue(host.getCoreOrder().canAcceptTerminalOrder(), "the crafting link must finish");
+                for (var input : inputs) {
+                    helper.assertTrue(storage.extract(input.what(), 1, Actionable.SIMULATE, source) == 0,
+                            "core material was consumed");
+                }
+                helper.assertTrue(storage.extract(result, quantity, Actionable.SIMULATE, source) == quantity - 1,
+                        "only the exact surplus should reach ME storage");
+            });
+        });
+    }
+
+    public static void resonantDelivery(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var pos = helper.absolutePos(new BlockPos(2, 2, 2));
+        var anchor = pos.east();
+        var child = anchor.south();
+        level.setBlockAndUpdate(pos, PPBlocks.WIRELESS_PACKAGED_PATTERN_PROVIDER.get().defaultBlockState());
+        level.setBlockAndUpdate(pos.west(), AEBlocks.CREATIVE_ENERGY_CELL.block().defaultBlockState());
+        level.setBlockAndUpdate(anchor, Blocks.BARREL.defaultBlockState());
+        level.setBlockAndUpdate(child, Blocks.BARREL.defaultBlockState());
+        var host = (PackagedPatternProviderBlockEntity) level.getBlockEntity(pos);
+        var logic = (PackagedPatternProviderLogic) host.getLogic();
+        var core = PPItems.RESONANT_ADAPTER.toStack();
+        var source = GlobalPos.of(level.dimension(), anchor);
+        var forward = ResonantLayout.forward(level.getBlockState(anchor), Direction.WEST);
+        core.set(PPDataComponents.RESONANT_LAYOUT.get(), new ResonantLayout(
+                source, id("minecraft:barrel"), forward, Direction.WEST, 0, List.of()
+        ));
+        host.getAdapterInv().setItemDirect(0, core);
+        helper.assertTrue(host.addOrUpdateConnection(level.dimension(), anchor, Direction.WEST), "bind anchor");
+
+        var inputs = List.of(stack(Items.IRON_INGOT, 3), stack(Items.GOLD_INGOT, 2));
+        var encoded = PatternDetailsHelper.encodeProcessingPattern(inputs, List.of(stack(Items.DIAMOND, 1)));
+        var first = (Container) level.getBlockEntity(anchor);
+        var second = (Container) level.getBlockEntity(child);
+        for (int i = 1; i < first.getContainerSize(); i++) {
+            first.setItem(i, new ItemStack(Items.STONE, 64));
+        }
+        logic.getPatternInv().setItemDirect(0, encoded);
+        helper.runAfterDelay(50, () -> {
+            logic.updatePatterns();
+            var pattern = logic.getAvailablePatterns().getFirst();
+            helper.assertTrue(!logic.pushPattern(pattern, counters(inputs)), "two inputs cannot share one empty slot");
+            helper.assertTrue(first.getItem(0).isEmpty(), "failed reservation rolled back");
+
+            var crystal = ResonatingPatternDetails.encode(encoded);
+            var component = AECSDataComponents.ENCODED_RESONATING_PATTERN.get();
+            var mark = new EncodedResonatingPattern.Target(GlobalPos.of(level.dimension(), child), Direction.UP);
+            crystal.set(component, crystal.get(component).withTarget(1, mark));
+            logic.getPatternInv().setItemDirect(0, crystal);
+            var saved = host.saveWithoutMetadata(level.registryAccess());
+            host.loadTag(ValueIO.input(saved, level.registryAccess()));
+            logic.updatePatterns();
+            var routed = logic.getAvailablePatterns().getFirst();
+            helper.assertTrue(logic.pushBatch(routed, counters(inputs), 4) == 3, "accept one resonant craft");
+            helper.assertTrue(first.countItem(Items.IRON_INGOT) == 3 && first.countItem(Items.GOLD_INGOT) == 0,
+                    "unmarked input goes to the main machine once");
+            helper.assertTrue(second.countItem(Items.GOLD_INGOT) == 2, "marked input goes to the child once");
+            helper.succeed();
+        });
+    }
+
+    public static void extendedLastPage(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var pos = helper.absolutePos(new BlockPos(2, 2, 2));
+        var table = BuiltInRegistries.BLOCK.getValue(id("extendedcrafting:basic_table"));
+        level.setBlockAndUpdate(pos, PPBlocks.EXTENDED_PACKAGED_PATTERN_PROVIDER.get().defaultBlockState());
+        level.setBlockAndUpdate(pos.west(), AEBlocks.CREATIVE_ENERGY_CELL.block().defaultBlockState());
+        level.setBlockAndUpdate(pos.east(), table.defaultBlockState());
+        var host = (ExtendedPackagedPatternProviderBlockEntity) level.getBlockEntity(pos);
+        host.getAdapterInv().setItemDirect(0, PPItems.EC_BASIC_ADAPTER.toStack());
+        var logic = (PackagedPatternProviderLogic) host.getLogic();
+        var input = List.of(stack(Items.MILK_BUCKET, 1), stack(Items.IRON_INGOT, 1));
+        var encoded = PatternDetailsHelper.encodeProcessingPattern(input, List.of(stack(Items.DIAMOND, 1)));
+        logic.getPatternInv().setItemDirect(143, encoded);
+
+        helper.runAfterDelay(50, () -> {
+            var player = FakePlayerFactory.getMinecraft(level);
+            var menu = new PackagedPatternProviderMenu(7, player.getInventory(), host);
+            var slots = menu.getSlots(SlotSemantics.ENCODED_PATTERN);
+            helper.assertTrue(menu.getTotalPages() == 4 && !slots.get(143).isActive(), "last page starts hidden");
+            menu.showPage(3);
+            helper.assertTrue(!slots.getFirst().isActive() && slots.get(143).isActive()
+                    && slots.get(143).hasItem(), "fourth page exposes the last pattern");
+            logic.updatePatterns();
+            var pattern = logic.getAvailablePatterns().getFirst();
+            helper.assertTrue(logic.getMachineRecognition().count() == 1, "recognizes adjacent table");
+            helper.assertTrue(logic.pushBatch(pattern, counters(input), 3) == 0, "last page works in normal mode");
+
+            host.setProviderMode(ProviderMode.WIRELESS);
+            helper.assertTrue(logic.getMachineRecognition().count() == 0, "mode switch invalidates adjacent lanes");
+            helper.assertTrue(host.addOrUpdateConnection(level.dimension(), pos.east(), Direction.WEST), "link table");
+            var saved = host.saveWithoutMetadata(level.registryAccess());
+            host.setProviderMode(ProviderMode.NORMAL);
+            logic.getPatternInv().setItemDirect(143, ItemStack.EMPTY);
+            host.loadTag(ValueIO.input(saved, level.registryAccess()));
+            logic.updatePatterns();
+            helper.assertTrue(host.isWirelessProvider() && logic.getMachineRecognition().count() == 1,
+                    "wireless mode and connection survive reload");
+            helper.assertTrue(!logic.getPatternInv().getStackInSlot(143).isEmpty(), "last pattern survived reload");
+            var restored = logic.getAvailablePatterns().getFirst();
+            helper.assertTrue(logic.pushBatch(restored, counters(input), 2) == 0, "wireless dispatch after reload");
+            var drops = new ArrayList<ItemStack>();
+            logic.addDrops(drops);
+            helper.assertTrue(count(drops, Items.DIAMOND) == 5 && count(drops, Items.BUCKET) == 5,
+                    "both batches and their remainders are retained exactly once");
             helper.succeed();
         });
     }
@@ -177,6 +387,41 @@ public final class BatchProviderGameTests {
     }
 
     private static Identifier id(String id) { return Identifier.parse(id); }
+    static void ecCrafterGrids(GameTestHelper helper) {
+        var level = helper.getLevel();
+        Object previousBinding = null;
+        for (var kind : List.of("ender", "flux")) {
+            var pos = helper.absolutePos(new BlockPos(kind.equals("ender") ? 3 : 5, 2, 3));
+            var block = BuiltInRegistries.BLOCK.getOptional(id("extendedcrafting:" + kind + "_crafter")).orElseThrow();
+            level.setBlockAndUpdate(pos, block.defaultBlockState());
+            var adapter = MultiblockAdapterRegistry.find(level, pos, level.getBlockEntity(pos));
+            var ring = kind.equals("ender") ? Items.ENDER_EYE : Items.GOLD_INGOT;
+            var inputs = List.of(stack(ring, 4), stack(Items.NETHER_STAR, 1));
+            var star = BuiltInRegistries.ITEM.getOptional(id("extendedcrafting:" + kind + "_star")).orElseThrow();
+            var encoded = PatternDetailsHelper.encodeProcessingPattern(inputs, List.of(stack(star, 1)));
+            var pattern = PatternDetailsHelper.decodePattern(encoded, level);
+            var binding = adapter.bind(level, pos, pattern);
+            helper.assertTrue(binding != null && adapter.canDispatch(level, pos, binding.handle()), kind + " binding");
+            if (previousBinding != null) {
+                helper.assertTrue(!adapter.canDispatch(level, pos, previousBinding), "reject other crafter binding");
+            }
+            previousBinding = binding.handle();
+            var plan = adapter.planWithBinding(level, pos, pattern, counters(inputs), binding.handle(), null);
+            var retained = new ArrayList<GenericStack>();
+            helper.assertTrue(plan != null && DispatchExecutor.execute(plan, null, retained::addAll).success()
+                    && retained.isEmpty(), kind + " dispatch");
+            var inventory = CucumberInventoryAccess.get(level.getBlockEntity(pos));
+            for (int slot = 0; slot < 9; slot++) {
+                var actual = inventory.getStackInSlot(slot);
+                var expected = slot == 4 ? Items.NETHER_STAR : ring;
+                boolean corner = slot != 4 && slot % 2 == 0;
+                helper.assertTrue(corner ? actual.isEmpty() : actual.is(expected) && actual.getCount() == 1,
+                        kind + " grid slot " + slot);
+            }
+        }
+        helper.succeed();
+    }
+
     private static GenericStack stack(net.minecraft.world.item.Item item, long amount) { return new GenericStack(AEItemKey.of(item),amount); }
     private static KeyCounter[] counters(List<GenericStack> stacks) {
         var result = new KeyCounter[stacks.size()];

@@ -10,7 +10,7 @@
     "L": "extendedcrafting:luminessence",
     "T": "extendedcrafting:elite_component",
     "B": "extendedcrafting:black_iron_ingot",
-    "C": "ae2ltpp:basic_packaged_core"
+    "C": "ae2ltpp:ec_advanced_table_packaged_core"
   },
   "result": {
     "id": "ae2ltpp:ec_elite_table_packaged_core",

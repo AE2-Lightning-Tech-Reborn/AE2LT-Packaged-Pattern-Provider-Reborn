@@ -1,0 +1,29 @@
+{
+  "type": "ae2lt:lightning_assembly",
+  "priority": 0,
+  "inputs": [
+    {
+      "ingredient": "ae2ltpp:wireless_packaged_pattern_provider",
+      "count": 1
+    },
+    {
+      "ingredient": "ae2:capacity_card",
+      "count": 4
+    },
+    {
+      "ingredient": "ae2:engineering_processor",
+      "count": 16
+    },
+    {
+      "ingredient": "ae2:cell_component_256k",
+      "count": 1
+    }
+  ],
+  "result": {
+    "id": "ae2ltpp:extended_packaged_pattern_provider",
+    "count": 1
+  },
+  "totalEnergy": 128000000,
+  "lightningCost": 512,
+  "lightningTier": "extreme_high_voltage"
+}

@@ -1,0 +1,25 @@
+{
+  "neoforge:conditions": [
+    {
+      "type": "neoforge:mod_loaded",
+      "modid": "extendedcrafting"
+    }
+  ],
+  "type": "ae2ltpp:core_upgrade",
+  "required_core": {
+    "id": "ae2ltpp:ec_elite_table_packaged_core"
+  },
+  "ingredients": [
+    "extendedcrafting:luminessence",
+    "extendedcrafting:ultimate_component",
+    "extendedcrafting:luminessence",
+    "extendedcrafting:black_iron_ingot",
+    "extendedcrafting:black_iron_ingot",
+    "extendedcrafting:luminessence",
+    "extendedcrafting:ultimate_component",
+    "extendedcrafting:luminessence"
+  ],
+  "result": {
+    "id": "ae2ltpp:ec_ultimate_table_packaged_core"
+  }
+}

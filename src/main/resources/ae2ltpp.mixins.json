@@ -4,10 +4,13 @@
   "package": "com.moakiee.ae2lt.packaged.mixin",
   "compatibilityLevel": "JAVA_25",
   "mixins": [
+    "CraftConfirmMenuMixin",
     "PatternProviderLogicAccessor",
     "PatternProviderLogicMixin"
   ],
   "client": [
+    "client.CoreConfirmationRenderMixin",
+    "client.CraftConfirmScreenAccessor",
     "client.ItemLayerRenderStateAccessor",
     "client.ItemStackRenderStateAccessor"
   ],

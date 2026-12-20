@@ -11,6 +11,7 @@ import net.neoforged.neoforge.registries.DeferredRegister;
 import com.moakiee.ae2lt.packaged.AE2LTPackagedProvider;
 import com.moakiee.ae2lt.packaged.item.AdapterIds;
 import com.moakiee.ae2lt.packaged.item.MultiblockAdapterItem;
+import com.moakiee.ae2lt.packaged.item.ResonantPackagedCoreItem;
 
 public final class PPItems {
     public static final DeferredRegister.Items ITEMS =
@@ -172,6 +173,9 @@ public final class PPItems {
 
     public static final DeferredItem<MultiblockAdapterItem> CHISELING_ADAPTER =
             registerPackagedCore("chiseling_packaged_core", AdapterIds.CHISELING, Set.of(AdapterIds.CHISELING));
+
+    public static final DeferredItem<MultiblockAdapterItem> RESONANT_ADAPTER =
+            ITEMS.registerItem("resonant_packaged_core", properties -> new ResonantPackagedCoreItem(properties.stacksTo(1)));
 
     // ===== Crafting intermediates =====
 

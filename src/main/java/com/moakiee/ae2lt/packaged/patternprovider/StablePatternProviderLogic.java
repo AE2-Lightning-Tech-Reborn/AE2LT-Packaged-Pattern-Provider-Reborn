@@ -7,10 +7,6 @@ import org.jetbrains.annotations.Nullable;
 
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
-import com.moakiee.ae2lt.api.compat.ValueIO;
-import com.moakiee.ae2lt.packaged.compat.LegacyItemStackNbt;
-import net.minecraft.core.HolderLookup;
-import net.minecraft.nbt.Tag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -29,14 +25,15 @@ import appeng.api.networking.ticking.IGridTickable;
 import appeng.api.networking.ticking.TickRateModulation;
 import appeng.api.networking.ticking.TickingRequest;
 import appeng.api.stacks.AEItemKey;
-import appeng.api.stacks.AEKey;
 import appeng.api.stacks.GenericStack;
 import appeng.api.storage.AEKeySlotFilter;
 import appeng.helpers.patternprovider.PatternProviderLogic;
 import appeng.me.helpers.MachineSource;
 import appeng.util.inv.filter.IAEItemFilter;
 
+import com.moakiee.ae2lt.api.compat.ValueIO;
 import com.moakiee.ae2lt.api.patternprovider.EncodedPatternPayloadValidator;
+import com.moakiee.ae2lt.packaged.compat.LegacyItemStackNbt;
 import com.moakiee.ae2lt.packaged.mixin.PatternProviderLogicAccessor;
 import com.moakiee.thunderbolt.core.crafting.overload.OverloadedPatternDetails;
 
@@ -53,7 +50,7 @@ import com.moakiee.thunderbolt.core.crafting.overload.OverloadedPatternDetails;
  */
 public class StablePatternProviderLogic extends PatternProviderLogic {
     private static final int GRID_TICK_MIN = 1;
-    private static final int GRID_TICK_MAX = 20;
+    protected static final int GRID_TICK_MAX = 20;
     private static final int VALIDATE_INTERVAL = 20;
 
     private static final String TAG_UNLOCK_MATCH_MODE = "Ae2ltUnlockMatchMode";
@@ -81,7 +78,7 @@ public class StablePatternProviderLogic extends PatternProviderLogic {
     public StablePatternProviderLogic(
             IManagedGridNode mainNode,
             StablePatternProviderBlockEntity host) {
-        super(mainNode, host, StablePatternProviderBlockEntity.SLOTS_PER_PAGE);
+        super(mainNode, host, host.getPatternSlotCount());
         this.providerHost = host;
         this.gridNode = mainNode;
         this.actionSource = new MachineSource(mainNode::getNode);
@@ -97,10 +94,6 @@ public class StablePatternProviderLogic extends PatternProviderLogic {
             }
         });
 
-        Runnable returnListener = () -> {
-            alertGridTick();
-            providerHost.saveChanges();
-        };
         AEKeySlotFilter returnFilter = (slot, key) -> {
             if (!providerHost.isFilteredImport()) {
                 return true;
@@ -110,8 +103,23 @@ public class StablePatternProviderLogic extends PatternProviderLogic {
         };
 
         this.returnInventory = UnlimitedPatternProviderReturnInventory.create(
-                returnListener, returnFilter);
+                this::onReturnInventoryChanged, returnFilter);
         accessor.ae2ltpp$setReturnInventory(returnInventory);
+    }
+
+    protected void onReturnInventoryChanged() {
+        // GenericStackInv notifies after storing the new stack. Neither notification
+        // may turn a committed write into a failed insertion for the caller.
+        try {
+            alertGridTick();
+        } catch (RuntimeException | LinkageError failure) {
+            appeng.core.AELog.warn("[ae2ltpp] Cannot alert grid after return inventory change: %s", failure);
+        }
+        try {
+            getProviderHost().saveChanges();
+        } catch (RuntimeException | LinkageError failure) {
+            appeng.core.AELog.warn("[ae2ltpp] Cannot mark return inventory dirty: %s", failure);
+        }
     }
 
     private PatternProviderLogicAccessor accessor() {
@@ -154,14 +162,6 @@ public class StablePatternProviderLogic extends PatternProviderLogic {
 
     public UnlimitedPatternProviderReturnInventory getInternalReturnInv() {
         return returnInventory;
-    }
-
-    long maxAffordableExternalReturn(AEKey what, long amount) {
-        return PatternProviderPowerCost.maxAffordable(gridNode.getGrid(), what, amount);
-    }
-
-    void consumeExternalReturnPower(AEKey what, long amount) {
-        PatternProviderPowerCost.consume(gridNode.getGrid(), what, amount);
     }
 
     @Override
@@ -267,6 +267,10 @@ public class StablePatternProviderLogic extends PatternProviderLogic {
         return providerHost.getReturnMode()
                 == StablePatternProviderBlockEntity.ReturnMode.AUTO
                 || !returnInventory.isEmpty();
+    }
+
+    protected boolean canDelayTick() {
+        return false;
     }
 
     protected final void alertGridTick() {
@@ -442,7 +446,8 @@ public class StablePatternProviderLogic extends PatternProviderLogic {
             boolean parentDidWork = accessor().ae2ltpp$doWork();
             tickAutoReturn();
             if (hasAnyTickWork()) {
-                return TickRateModulation.URGENT;
+                return !accessor().ae2ltpp$hasWorkToDo() && canDelayTick()
+                        ? TickRateModulation.IDLE : TickRateModulation.URGENT;
             }
             if (accessor().ae2ltpp$hasWorkToDo()) {
                 return parentDidWork

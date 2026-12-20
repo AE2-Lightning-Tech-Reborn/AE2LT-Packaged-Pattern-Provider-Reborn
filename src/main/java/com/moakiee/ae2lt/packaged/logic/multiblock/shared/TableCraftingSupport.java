@@ -3,6 +3,7 @@ package com.moakiee.ae2lt.packaged.logic.multiblock.shared;
 import appeng.api.crafting.IPatternDetails;
 import appeng.api.stacks.AEItemKey;
 import appeng.api.stacks.GenericStack;
+import appeng.api.stacks.KeyCounter;
 import com.moakiee.ae2lt.packaged.logic.multiblock.CompatibilityDiagnostics;
 import com.moakiee.ae2lt.packaged.patternprovider.OverloadPatternSemantics;
 import java.util.ArrayList;
@@ -16,6 +17,7 @@ import net.minecraft.world.item.crafting.CraftingInput;
 import net.minecraft.world.item.crafting.CraftingRecipe;
 import net.minecraft.world.item.crafting.Ingredient;
 import net.minecraft.world.item.crafting.Recipe;
+import net.minecraft.world.item.crafting.RecipeHolder;
 import net.neoforged.neoforge.items.IItemHandler;
 import net.neoforged.neoforge.items.IItemHandlerModifiable;
 import org.jetbrains.annotations.Nullable;
@@ -112,7 +114,39 @@ public final class TableCraftingSupport {
     private record DeclaredInput(AEItemKey key, boolean idOnly) {}
 
     /** A recipe candidate retained until the concrete input components are known. */
-    public record BoundRecipe(Object recipe, int craftRatio) {}
+    public record BoundRecipe(RecipeHolder<?> holder, int craftRatio) {
+        public Recipe<?> recipe() {
+            return holder.value();
+        }
+
+        public boolean isCurrent(ServerLevel level) {
+            var live = level.recipeAccess().recipeMap().byKey(holder.id());
+            return live != null && live.value() == recipe();
+        }
+    }
+
+    /** Keep item components and encounter order when multiple pattern slots supply the same key. */
+    @Nullable
+    public static LinkedHashMap<AEItemKey, Long> collectInputs(KeyCounter[] inputs) {
+        var available = new LinkedHashMap<AEItemKey, Long>();
+        for (var counter : inputs) {
+            for (var entry : counter) {
+                if (!(entry.getKey() instanceof AEItemKey itemKey)) {
+                    return null;
+                }
+                long amount = entry.getLongValue();
+                if (amount <= 0) {
+                    continue;
+                }
+                try {
+                    available.merge(itemKey, amount, Math::addExact);
+                } catch (ArithmeticException overflow) {
+                    return null;
+                }
+            }
+        }
+        return available.isEmpty() ? null : available;
+    }
 
     @Nullable
     public static List<ItemStack> assignIngredientsStrict(NonNullList<Ingredient> ingredients,

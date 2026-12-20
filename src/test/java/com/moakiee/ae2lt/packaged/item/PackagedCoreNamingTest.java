@@ -50,17 +50,17 @@ class PackagedCoreNamingTest {
             "avaritia_extreme_smithing_packaged_core",
             "chiseling_packaged_core");
 
-    private static final List<String> MATERIAL_CORE_ITEM_IDS = List.of(
-            "basic_packaged_core");
+    private static final List<String> GENERAL_CORE_ITEM_IDS = List.of(
+            "resonant_packaged_core", "basic_packaged_core");
 
     private static final List<String> EXPECTED_ITEM_IDS = Stream.concat(
             MACHINE_CORE_ITEM_IDS.stream(),
-            MATERIAL_CORE_ITEM_IDS.stream()).toList();
+            GENERAL_CORE_ITEM_IDS.stream()).toList();
 
     @Test
     void itemRegistryNamesUsePackagedCoreSuffix() throws IOException {
         var source = read("src/main/java/com/moakiee/ae2lt/packaged/registry/PPItems.java");
-        var matcher = Pattern.compile("(?:register(?:Adapter|PackagedCore)|registerSimpleItem)\\(\"([^\"]+)\"")
+        var matcher = Pattern.compile("(?:register(?:Adapter|PackagedCore|Item|SimpleItem))\\(\"([^\"]+)\"")
                 .matcher(source);
         var actual = new ArrayList<String>();
         while (matcher.find()) {

@@ -23,9 +23,19 @@ public final class BatchPortTestMod {
     static final String MODID = "ae2ltpp_batch_port_test";
     private static final DeferredRegister<Consumer<GameTestHelper>> FUNCTIONS =
             DeferredRegister.create(BuiltInRegistries.TEST_FUNCTION, MODID);
+    private static final DeferredHolder<Consumer<GameTestHelper>, Consumer<GameTestHelper>> EC_CRAFTERS =
+            FUNCTIONS.register("ec_crafter_grids", () -> BatchProviderGameTests::ecCrafterGrids);
     private static final DeferredHolder<Consumer<GameTestHelper>, Consumer<GameTestHelper>> EC_BATCH =
             FUNCTIONS.register("ec_batch_remainders_reload",
                     () -> BatchProviderGameTests::ecBatchPreservesRemaindersAndSurvivesReload);
+    private static final DeferredHolder<Consumer<GameTestHelper>, Consumer<GameTestHelper>> RESONANT =
+            FUNCTIONS.register("resonant_delivery", () -> BatchProviderGameTests::resonantDelivery);
+    private static final DeferredHolder<Consumer<GameTestHelper>, Consumer<GameTestHelper>> INSTALL =
+            FUNCTIONS.register("terminal_install", () -> BatchProviderGameTests::terminalInstall);
+    private static final DeferredHolder<Consumer<GameTestHelper>, Consumer<GameTestHelper>> UPGRADE =
+            FUNCTIONS.register("terminal_upgrade", () -> BatchProviderGameTests::terminalUpgrade);
+    private static final DeferredHolder<Consumer<GameTestHelper>, Consumer<GameTestHelper>> EXTENDED =
+            FUNCTIONS.register("extended_last_page", () -> BatchProviderGameTests::extendedLastPage);
     private static final DeferredHolder<Consumer<GameTestHelper>, Consumer<GameTestHelper>> PARTIAL =
             FUNCTIONS.register("partial_insertion_reload",
                     () -> BatchProviderGameTests::partialInsertionRetainsEveryPortAndReloads);
@@ -208,7 +218,14 @@ public final class BatchPortTestMod {
     private void registerTests(RegisterGameTestsEvent event) {
         var environment = event.registerEnvironment(id("default"),
                 new TestEnvironmentDefinition.AllOf(List.of()));
+        register(event, environment, "ec_crafter_grids", EC_CRAFTERS, 100);
         register(event, environment, "ec_batch_remainders_reload", EC_BATCH, 160);
+        if (ModList.get().isLoaded("ae2cs")) {
+            register(event, environment, "resonant_delivery", RESONANT, 160);
+        }
+        register(event, environment, "terminal_install", INSTALL, 300);
+        register(event, environment, "terminal_upgrade", UPGRADE, 300);
+        register(event, environment, "extended_last_page", EXTENDED, 160);
         register(event, environment, "partial_insertion_reload", PARTIAL, 100);
         register(event, environment, "thunderbolt_cpu_batch", CPU_BATCH, 160);
         register(event, environment, "later_lane_failure", LANE_FAILURE, 160);
