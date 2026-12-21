@@ -22,6 +22,7 @@ import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
+import net.minecraftforge.fml.ModList;
 import com.mojang.blaze3d.platform.InputConstants;
 
 /** Mirrors the loaded native JEI recipes, including datapack changes and non-item ingredients. */
@@ -50,19 +51,41 @@ public final class PackagedCoreJeiPlugin implements IModPlugin {
     @Override public void onRuntimeUnavailable() { runtime = null; }
     @Override public void onRuntimeAvailable(IJeiRuntime available) {
         runtime = available;
+        // TMRV locks registration after the callbacks. Its bundled JEI layout also
+        // requires LimitedLogger, which TMRV 0.9.4 omits. Register only our own recipes.
+        if (ModList.get().isLoaded("toomanyrecipeviewers")) {
+            registerRuntimeRecipes(available, false);
+            return;
+        }
+
         // JEI publishes its global runtime only after every plugin callback returns.
         // Vanilla crafting layouts read that runtime to build their output slots.
         Minecraft.getInstance().tell(() -> {
-            if (runtime == available) registerRuntimeRecipes(available);
+            if (runtime == available) {
+                registerRuntimeRecipes(available, true);
+            }
         });
     }
-    private static void registerRuntimeRecipes(IJeiRuntime available) {
+    private static void registerRuntimeRecipes(IJeiRuntime available, boolean mirrorNativeRecipes) {
         MaidAltarJeiRecipes.recipes(available);
+        var recipes = new ArrayList<CoreRecipe>();
+        if (mirrorNativeRecipes) {
+            collectNativeRecipes(available, recipes);
+        }
+        addCoreUpgrades(available, recipes);
+        ingredientRows = recipes.stream().mapToInt(recipe -> (int) recipe.slots().stream()
+                .filter(slot -> slot.role() != RecipeIngredientRole.OUTPUT).count())
+                .map(count -> (count + 11) / 12).max().orElse(1);
+        available.getRecipeManager().addRecipes(TYPE, recipes);
+    }
+
+    private static void collectNativeRecipes(IJeiRuntime available, List<CoreRecipe> recipes) {
         var manager = available.getRecipeManager();
         var results = new ArrayList<ItemStack>();
         results.add(new ItemStack(PPItems.BASIC_PACKAGED_CORE.get()));
-        for (var definition : PackagedCoreDefinition.all()) results.add(definition.runtimeItem().get().getDefaultInstance());
-        var recipes = new ArrayList<CoreRecipe>();
+        for (var definition : PackagedCoreDefinition.all()) {
+            results.add(definition.runtimeItem().get().getDefaultInstance());
+        }
         for (var result : results) {
             var focus = helpers.getFocusFactory().createFocus(RecipeIngredientRole.OUTPUT, VanillaTypes.ITEM_STACK, result);
             var seen = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<Object, Boolean>());
@@ -70,8 +93,14 @@ public final class PackagedCoreJeiPlugin implements IModPlugin {
                     .filter(category -> !result.is(PPItems.MAID_ALTAR_ADAPTER.get()) || category.getRecipeType().equals(MaidAltarJeiRecipes.TYPE))
                     .forEach(category -> collect(category, result, focus, recipes, seen));
         }
+    }
+
+    private static void addCoreUpgrades(IJeiRuntime available, List<CoreRecipe> recipes) {
         var level = Minecraft.getInstance().level;
-        if (level != null) for (var holder : level.getRecipeManager().getAllRecipesFor(
+        if (level == null) {
+            return;
+        }
+        for (var holder : level.getRecipeManager().getAllRecipesFor(
                 com.moakiee.ae2lt.packaged.recipe.CoreUpgradeRecipes.TYPE.get())) {
             var upgrade = holder;
             var slots = new ArrayList<Slot>();
@@ -90,10 +119,6 @@ public final class PackagedCoreJeiPlugin implements IModPlugin {
                     ? new Slot(RecipeIngredientRole.INPUT, slot.ingredients()) : slot).toList();
             recipes.add(new CoreRecipe(upgrade.result().copy(), null, holder, supplied));
         }
-        ingredientRows = recipes.stream().mapToInt(recipe -> (int) recipe.slots().stream()
-                .filter(slot -> slot.role() != RecipeIngredientRole.OUTPUT).count())
-                .map(count -> (count + 11) / 12).max().orElse(1);
-        manager.addRecipes(TYPE, recipes);
     }
     @SuppressWarnings("unchecked")
     private static <T> void collect(IRecipeCategory<T> category, ItemStack result,
