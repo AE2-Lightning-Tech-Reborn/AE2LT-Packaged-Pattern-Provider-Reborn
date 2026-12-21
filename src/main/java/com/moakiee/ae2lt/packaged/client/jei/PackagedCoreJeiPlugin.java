@@ -27,6 +27,7 @@ import net.minecraft.client.gui.navigation.ScreenRectangle;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
+import net.neoforged.fml.ModList;
 import com.mojang.blaze3d.platform.InputConstants;
 
 /** Mirrors the loaded native JEI recipes, including datapack changes and non-item ingredients. */
@@ -63,24 +64,41 @@ public final class PackagedCoreJeiPlugin implements IModPlugin {
     @Override public void onRuntimeAvailable(IJeiRuntime available) {
         runtime = available;
         long generation = ++runtimeGeneration;
+        // TMRV locks registration after the callbacks. Its bundled JEI layout also
+        // requires LimitedLogger, which TMRV 0.9.4 omits. Register only our own recipes.
+        if (ModList.get().isLoaded("toomanyrecipeviewers")) {
+            registerRuntimeRecipes(available, false);
+            return;
+        }
+
         // JEI publishes its internal runtime after calling onRuntimeAvailable. Native
         // recipe layouts may already need it for slot backgrounds, so queue this work.
         // tell() always queues; execute() may run inline on the client thread.
         Minecraft.getInstance().tell(() -> {
             if (runtime == available && runtimeGeneration == generation) {
-                registerRuntimeRecipes(available);
+                registerRuntimeRecipes(available, true);
             }
         });
     }
-    private static void registerRuntimeRecipes(IJeiRuntime available) {
+    private static void registerRuntimeRecipes(IJeiRuntime available, boolean mirrorNativeRecipes) {
         FAJeiRecipes.recipes(available);
         MaidAltarJeiRecipes.recipes(available);
         RavenInfusionJeiRecipes.recipes(available);
+        var recipes = new ArrayList<CoreRecipe>();
+        if (mirrorNativeRecipes) {
+            collectNativeRecipes(available, recipes);
+        }
+        addCoreUpgrades(available, recipes);
+        available.getRecipeManager().addRecipes(TYPE, recipes);
+    }
+
+    private static void collectNativeRecipes(IJeiRuntime available, List<CoreRecipe> recipes) {
         var manager = available.getRecipeManager();
         var results = new ArrayList<ItemStack>();
         results.add(PPItems.BASIC_PACKAGED_CORE.toStack());
-        for (var definition : PackagedCoreDefinition.all()) results.add(definition.runtimeItem().get().getDefaultInstance());
-        var recipes = new ArrayList<CoreRecipe>();
+        for (var definition : PackagedCoreDefinition.all()) {
+            results.add(definition.runtimeItem().get().getDefaultInstance());
+        }
         for (var result : results) {
             var focus = helpers.getFocusFactory().createFocus(RecipeIngredientRole.OUTPUT, VanillaTypes.ITEM_STACK, result);
             manager.createRecipeCategoryLookup().limitFocus(List.of(focus)).get().filter(c -> !c.getRecipeType().equals(TYPE))
@@ -89,8 +107,14 @@ public final class PackagedCoreJeiPlugin implements IModPlugin {
                     .filter(c -> !result.is(PPItems.MAID_ALTAR_ADAPTER.get()) || c.getRecipeType().equals(MaidAltarJeiRecipes.TYPE))
                     .forEach(category -> collect(available, category, result, focus, recipes));
         }
+    }
+
+    private static void addCoreUpgrades(IJeiRuntime available, List<CoreRecipe> recipes) {
         var level = Minecraft.getInstance().level;
-        if (level != null) for (var holder : level.getRecipeManager().getAllRecipesFor(
+        if (level == null) {
+            return;
+        }
+        for (var holder : level.getRecipeManager().getAllRecipesFor(
                 com.moakiee.ae2lt.packaged.recipe.CoreUpgradeRecipes.TYPE.get())) {
             var upgrade = holder.value();
             var slots = new ArrayList<Slot>();
@@ -110,7 +134,6 @@ public final class PackagedCoreJeiPlugin implements IModPlugin {
                     ? new Slot(RecipeIngredientRole.INPUT, slot.ingredients()) : slot).toList();
             recipes.add(new CoreRecipe(upgrade.result().copy(), null, holder, supplied));
         }
-        manager.addRecipes(TYPE, recipes);
     }
     @SuppressWarnings("unchecked")
     private static <T> void collect(IJeiRuntime available, IRecipeCategory<T> category, ItemStack result,
