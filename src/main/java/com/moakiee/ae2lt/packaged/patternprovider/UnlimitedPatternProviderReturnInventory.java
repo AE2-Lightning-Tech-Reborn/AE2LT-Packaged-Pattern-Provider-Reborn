@@ -29,27 +29,31 @@ public final class UnlimitedPatternProviderReturnInventory
 
     @Override
     public long insert(int slot, AEKey what, long amount, Actionable mode) {
-        if (what == null || amount <= 0 || !isAllowedIn(slot, what)) {
+        // AE2 writes the remaining quantity after the network callback. Reject
+        // reentrant inserts until that receipt has been settled.
+        if (what == null || amount <= 0 || !canInsert() || !isAllowedIn(slot, what)) {
             return 0;
         }
+        // A hole before an existing key is only a fallback, even if that key is saturated.
+        int firstEmpty = -1;
         for (int i = 0; i < size(); i++) {
-            if (what.equals(getKey(i))) {
-                long accepted = Math.min(amount, Long.MAX_VALUE - getAmount(i));
-                if (mode == Actionable.MODULATE && accepted > 0) {
-                    setStack(i, new GenericStack(what, getAmount(i) + accepted));
+            var key = getKey(i);
+            if (key == null) {
+                if (firstEmpty < 0) firstEmpty = i;
+            } else if (what.equals(key)) {
+                long stored = getAmount(i);
+                long accepted = Math.min(amount, Long.MAX_VALUE - stored);
+                if (accepted > 0 && mode == Actionable.MODULATE) {
+                    setStack(i, new GenericStack(what, stored + accepted));
                 }
                 return accepted;
             }
         }
-        for (int i = 0; i < size(); i++) {
-            if (getKey(i) == null) {
-                if (mode == Actionable.MODULATE) {
-                    setStack(i, new GenericStack(what, amount));
-                }
-                return amount;
-            }
+        if (firstEmpty < 0) return 0;
+        if (mode == Actionable.MODULATE) {
+            setStack(firstEmpty, new GenericStack(what, amount));
         }
-        return 0;
+        return amount;
     }
 
     @Override

@@ -1,5 +1,6 @@
 package com.moakiee.ae2lt.packaged.logic.multiblock.binding;
 
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.Map;
@@ -13,6 +14,9 @@ public final class AdaptiveReturnSchedule<K> {
         int emptyCount;
     }
     private final Map<K, State> states = new HashMap<>();
+    // The map serves random target lookups. Scan its live states densely when the earliest
+    // deadline changes, without revisiting empty hash buckets or allocating an iterator.
+    private final ArrayList<State> active = new ArrayList<>();
     private long nextPoll = Long.MAX_VALUE;
     private boolean dirty;
 
@@ -31,7 +35,7 @@ public final class AdaptiveReturnSchedule<K> {
     }
 
     public void record(K key, long tick, boolean extracted) {
-        var state = states.computeIfAbsent(key, ignored -> new State());
+        var state = stateFor(key);
         state.lastPoll = tick;
         if (extracted) state.emptyCount = 0;
         int interval = INTERVALS[Math.min(state.emptyCount, INTERVALS.length - 1)];
@@ -42,26 +46,47 @@ public final class AdaptiveReturnSchedule<K> {
 
     /** New input wakes a backed-off target without polling again in the same tick. */
     public void wake(K key, long tick) {
-        var state = states.computeIfAbsent(key, ignored -> new State());
+        var state = stateFor(key);
         state.emptyCount = 0;
         state.nextPoll = Math.min(state.nextPoll, tick + 1);
         nextPoll = Math.min(nextPoll, state.nextPoll);
     }
 
+    private State stateFor(K key) {
+        var state = states.get(key);
+        if (state == null) {
+            state = new State();
+            states.put(key, state);
+            active.add(state);
+        }
+        return state;
+    }
+
     public void retainAll(Collection<K> targets) {
-        states.keySet().retainAll(targets);
-        dirty = true;
+        int before = states.size();
+        try {
+            states.keySet().retainAll(targets);
+        } finally {
+            // A caller-supplied collection may throw after some removals.
+            if (states.size() != before) {
+                active.clear();
+                active.addAll(states.values());
+                dirty = true;
+            }
+        }
     }
 
     public void clear() {
         states.clear();
+        active.clear();
         dirty = false;
         nextPoll = Long.MAX_VALUE;
     }
 
     private void recomputeDeadline() {
         dirty = false;
-        nextPoll = Long.MAX_VALUE;
-        for (var state : states.values()) nextPoll = Math.min(nextPoll, state.nextPoll);
+        long earliest = Long.MAX_VALUE;
+        for (int i = 0; i < active.size(); i++) earliest = Math.min(earliest, active.get(i).nextPoll);
+        nextPoll = earliest;
     }
 }

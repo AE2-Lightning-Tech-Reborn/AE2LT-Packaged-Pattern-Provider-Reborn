@@ -1,151 +1,98 @@
 package com.moakiee.ae2lt.packaged.logic;
 
-import com.moakiee.ae2lt.packaged.logic.multiblock.LinearVirtualCraftingAdapter;
-import com.moakiee.ae2lt.packaged.logic.multiblock.UnboundedVirtualCraftingAdapter;
-import com.moakiee.ae2lt.packaged.logic.multiblock.ProviderInternalCraftingAdapter;
-import com.moakiee.ae2lt.packaged.logic.multiblock.InputBatchCraftingAdapter;
-import com.moakiee.ae2lt.packaged.logic.multiblock.binding.AdaptiveReturnSchedule;
-import com.moakiee.ae2lt.packaged.logic.multiblock.binding.BatchCopies;
-import com.moakiee.ae2lt.packaged.logic.multiblock.binding.PendingBatchInputs;
-import com.moakiee.ae2lt.packaged.logic.multiblock.binding.TickFailureSet;
-import com.moakiee.ae2lt.packaged.logic.multiblock.mekmm.MekanismMoreMachinesAdapter;
-import net.minecraft.core.HolderLookup;
-import net.minecraft.core.registries.Registries;
-import net.minecraft.nbt.CompoundTag;
-import net.minecraft.nbt.Tag;
-import net.minecraft.resources.ResourceKey;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.EnumSet;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.ToLongFunction;
 
 import org.jetbrains.annotations.Nullable;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.GlobalPos;
+import net.minecraft.core.HolderLookup;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.sounds.SoundEvent;
-import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.item.ItemStack;
 
 import appeng.api.config.Actionable;
 import appeng.api.config.LockCraftingMode;
 import appeng.api.crafting.IPatternDetails;
+import appeng.api.networking.IGrid;
 import appeng.api.networking.IManagedGridNode;
+import appeng.api.networking.security.IActionSource;
+import appeng.api.stacks.AEKey;
 import appeng.api.stacks.GenericStack;
-import appeng.api.stacks.AEItemKey;
 import appeng.api.stacks.KeyCounter;
+
 import com.moakiee.ae2lt.packaged.blockentity.PackagedPatternProviderBlockEntity;
-import com.moakiee.ae2lt.packaged.item.MultiblockAdapterItem;
-import com.moakiee.ae2lt.packaged.item.AdapterIds;
-import com.moakiee.ae2lt.packaged.item.ResonantPackagedCoreItem;
-import com.moakiee.ae2lt.packaged.logic.resonant.ResonantDispatch;
-import com.moakiee.ae2lt.packaged.logic.resonant.ResonantLayout;
-import com.moakiee.ae2lt.packaged.logic.resonant.ResonantPatternAccess;
-import com.moakiee.ae2lt.packaged.mixin.PatternProviderLogicAccessor;
 import com.moakiee.ae2lt.packaged.logic.multiblock.AdapterPersistentScope;
-import com.moakiee.ae2lt.packaged.logic.multiblock.DispatchExecutor;
 import com.moakiee.ae2lt.packaged.logic.multiblock.MultiblockAdapter;
 import com.moakiee.ae2lt.packaged.logic.multiblock.MultiblockAdapterRegistry;
 import com.moakiee.ae2lt.packaged.logic.multiblock.NeighborMainBlockIndex;
-import com.moakiee.ae2lt.packaged.logic.multiblock.VirtualCraftingAdapter;
+import com.moakiee.ae2lt.packaged.logic.multiblock.ProviderInternalCraftingAdapter;
+import com.moakiee.ae2lt.packaged.logic.multiblock.binding.BatchCopies;
 import com.moakiee.ae2lt.packaged.logic.multiblock.binding.BindingMode;
 import com.moakiee.ae2lt.packaged.logic.multiblock.binding.LaneCandidate;
-import com.moakiee.ae2lt.packaged.logic.multiblock.binding.LaneCooldownTable;
 import com.moakiee.ae2lt.packaged.logic.multiblock.binding.LaneKey;
-import com.moakiee.ae2lt.packaged.logic.multiblock.binding.LaneRateLimiter;
 import com.moakiee.ae2lt.packaged.logic.multiblock.binding.PatternBinding;
 import com.moakiee.ae2lt.packaged.logic.multiblock.binding.PatternBindingTable;
+import com.moakiee.ae2lt.packaged.logic.multiblock.binding.PendingBatchInputs.Delivery;
+import com.moakiee.ae2lt.packaged.logic.multiblock.binding.PendingBatchInputs;
 import com.moakiee.ae2lt.packaged.logic.multiblock.binding.PendingOutputBuffer;
+import com.moakiee.ae2lt.packaged.mixin.PatternProviderLogicAccessor;
 import com.moakiee.ae2lt.packaged.patternprovider.AllowedOutputFilter;
+import com.moakiee.ae2lt.packaged.patternprovider.InsertOnlyPatternProviderReturnInventory;
 import com.moakiee.ae2lt.packaged.patternprovider.PatternProviderPowerCost;
 import com.moakiee.ae2lt.packaged.patternprovider.StablePatternProviderBlockEntity.ProviderMode;
 import com.moakiee.ae2lt.packaged.patternprovider.StablePatternProviderBlockEntity.ReturnMode;
+import com.moakiee.ae2lt.packaged.patternprovider.StablePatternProviderBlockEntity.WirelessConnection;
 import com.moakiee.ae2lt.packaged.patternprovider.StablePatternProviderLogic;
 
 /**
- * Packaged pattern provider scheduling.
- *
- * <p>Compared to the stable provider foundation this class
- * implements:
- * <ul>
- *   <li><b>Bind once on first use.</b> Recipe / structure search runs in
- *       {@link MultiblockAdapter#bind} and caches an opaque handle inside
- *       {@link PatternBindingTable}. Subsequent pushes skip directly to layout.</li>
- *   <li><b>Virtual batch accumulation.</b> Virtual adapters (no in-world delay)
- *       deposit outputs into {@link PendingOutputBuffer}; the buffer
- *       flushes every {@value PendingOutputBuffer#FLUSH_INTERVAL_TICKS} ticks.
- *       Workbench lanes follow the CPU copy budget; other virtual lanes use
- *       a {@link LaneRateLimiter} capped at 64 pushes per tick.</li>
- *   <li><b>Real dispatch.</b> Per push: optionally return outputs, then run
- *       {@link MultiblockAdapter#canDispatch} &rarr; {@code planWithBinding}.
- *       Failures route the lane through {@link LaneCooldownTable}'s retry
- *       schedule; MekMM instead retries failed requests on the next tick.</li>
- *   <li><b>Auto-return.</b> MekMM polls independently at 1–20 tick intervals;
- *       other real lanes retain the 20-tick sweep and pre-dispatch collection.
- *       Virtual lanes never store outputs in the world.</li>
- * </ul>
+ * Owns the AE2 lifecycle, bindings, receipts and persistent queues. The core and lane modules
+ * decide where and how to dispatch. A successful batch transfers ownership before accounting;
+ * only the unaccepted suffix may be returned to the CPU.
  */
 public class PackagedPatternProviderLogic extends StablePatternProviderLogic
         implements com.moakiee.thunderbolt.api.crafting.batch.IBatchCraftingProvider {
 
-    /** Maximum virtual-craft acquisitions per lane per game tick. */
-    private static final int VIRTUAL_PUSH_CAP_PER_LANE_PER_TICK = 64;
     private static final String TAG_PENDING_OUTPUTS = "ae2ltpp_pending_outputs";
 
-    /** Discovery interval, also used for non-MekMM output polling. */
     private static final int AUTO_RETURN_INTERVAL_TICKS = 20;
 
     private final NeighborMainBlockIndex neighborIndex;
+    private final DeliveryTracker<GenericStack> outputDelivery = new DeliveryTracker<>(this::deliverOutput);
     private final PatternBindingTable bindingTable = new PatternBindingTable();
     private WeakReference<Collection<?>> bindingRecipeSnapshot = new WeakReference<>(null);
-    private final Map<IPatternDetails, java.util.Optional<ResonantPatternAccess.Data>> resonantPatterns = new java.util.IdentityHashMap<>();
-    private final LaneCooldownTable cooldownTable = new LaneCooldownTable();
-    private record MekTarget(ResourceLocation dimension, BlockPos controller) {}
-    private record MekRequest(MekTarget target, IPatternDetails pattern, Object mode) {}
-    private final TickFailureSet<MekRequest> mekFailures = new TickFailureSet<>();
-    private final AdaptiveReturnSchedule<MekTarget> mekReturns = new AdaptiveReturnSchedule<>();
-    private final Map<MekTarget, MultiblockAdapter> mekReturnTargets = new HashMap<>();
-    private final LaneRateLimiter virtualPushLimiter =
-            new LaneRateLimiter(VIRTUAL_PUSH_CAP_PER_LANE_PER_TICK);
     private final PendingOutputBuffer pendingOutputs = new PendingOutputBuffer();
     private final PendingBatchInputs pendingBatchInputs = new PendingBatchInputs();
-    private final LaneRateLimiter inputBatchLimiter = new LaneRateLimiter(BatchCopies.MAX_PER_LANE);
     private static final String TAG_BATCH_INPUTS = "ae2ltpp_batch_inputs";
     private static final String TAG_LEGACY_VIRTUAL_OUTPUTS = "ae2ltpp_virtual_outputs";
 
-    /** Round-robin cursor across real candidates within a single binding. */
-    private int realPushRoundRobin;
+    private final DispatchAccess access = new DispatchAccess();
+    private final PackagedCoreDispatch cores = new PackagedCoreDispatch(access);
+    private final VirtualLaneDispatch virtualLanes = new VirtualLaneDispatch(access);
+    private final PhysicalLaneDispatch physicalLanes;
 
     /** Last regular discovery tick; MIN_VALUE forces first run. */
     private long lastAutoReturnTick = Long.MIN_VALUE;
-
-    /**
-     * Sound id captured from the most recent virtual push, replayed by
-     * {@link #playFlushSound} when the batch surfaces. Last-write-wins across
-     * heterogeneous adapter mixes (rare in practice — providers usually only
-     * border one machine kind), and cleared on each flush so an idle window
-     * never spuriously replays a stale cue.
-     */
-    @Nullable
-    private ResourceLocation pendingFlushSoundId;
-
-    @Nullable
-    private PendingVirtualFlushEffect pendingFlushEffect;
 
     public PackagedPatternProviderLogic(IManagedGridNode mainNode,
                                         PackagedPatternProviderBlockEntity host) {
         super(mainNode, host);
         this.neighborIndex = new NeighborMainBlockIndex(host.getBlockPos());
+        this.physicalLanes = new PhysicalLaneDispatch(access, neighborIndex);
     }
 
     public record MachineRecognition(int count, Component names) {
@@ -157,14 +104,8 @@ public class PackagedPatternProviderLogic extends StablePatternProviderLogic
         if (!(getProviderHost().getLevel() instanceof ServerLevel level)) return MachineRecognition.EMPTY;
         var machines = new java.util.LinkedHashMap<GlobalPos, Component>();
         var core = installedAdapterStack();
-        if (core.getItem() instanceof ResonantPackagedCoreItem) {
-            var layout = ResonantPackagedCoreItem.layout(core);
-            if (layout != null) {
-                for (var anchor : resonantAnchors(level, layout, level.getGameTime())) {
-                    machines.put(GlobalPos.of(anchor.level().dimension(), anchor.pos()),
-                            anchor.level().getBlockState(anchor.pos()).getBlock().getName());
-                }
-            }
+        if (cores.exclusive(core)) {
+            cores.recognize(level, core, machines);
         } else if (getProviderHost().getProviderMode() == ProviderMode.NORMAL) {
             for (var face : Direction.values()) {
                 addRecognizedMachine(machines, level, getProviderHost().getBlockPos().relative(face));
@@ -188,10 +129,8 @@ public class PackagedPatternProviderLogic extends StablePatternProviderLogic
         if (!level.isLoaded(pos)) return;
         var adapter = MultiblockAdapterRegistry.find(level, pos, level.getBlockEntity(pos));
         if (adapter == null) return;
-        if (adapter instanceof MekanismMoreMachinesAdapter) {
-            pos = MekanismMoreMachinesAdapter.resolveMainPos(level, pos);
-            if (!level.isLoaded(pos)) return;
-        }
+        pos = PhysicalLaneDispatch.machinePosition(adapter, level, pos);
+        if (!level.isLoaded(pos)) return;
         machines.put(GlobalPos.of(level.dimension(), pos.immutable()), level.getBlockState(pos).getBlock().getName());
     }
 
@@ -201,23 +140,23 @@ public class PackagedPatternProviderLogic extends StablePatternProviderLogic
     public void updatePatterns() {
         super.updatePatterns();
         bindingTable.invalidateAll();
-        resonantPatterns.clear();
-        resetMekScheduling();
+        cores.invalidatePatterns();
+        resetScheduling();
     }
 
     @Override
     public void onNeighborChanged() {
         neighborIndex.invalidate();
         bindingTable.invalidateAll();
-        resetMekScheduling();
-        cooldownTable.clear();
+        resetScheduling();
+        physicalLanes.clearCooldowns();
         super.onNeighborChanged();
     }
 
     @Override
     public void onHostStateChanged() {
         bindingTable.invalidateAll();
-        resetMekScheduling();
+        resetScheduling();
         pruneStaleLaneState();
         super.onHostStateChanged();
     }
@@ -229,7 +168,7 @@ public class PackagedPatternProviderLogic extends StablePatternProviderLogic
      */
     public void onRecipesReloaded() {
         bindingTable.invalidateAll();
-        resetMekScheduling();
+        resetScheduling();
     }
 
     /**
@@ -240,8 +179,8 @@ public class PackagedPatternProviderLogic extends StablePatternProviderLogic
      */
     public void onAdapterSlotChanged() {
         bindingTable.invalidateAll();
-        resetMekScheduling();
-        cooldownTable.clear();
+        resetScheduling();
+        physicalLanes.clearCooldowns();
         super.onHostStateChanged();
     }
 
@@ -273,52 +212,19 @@ public class PackagedPatternProviderLogic extends StablePatternProviderLogic
                 == LockCraftingMode.NONE;
     }
 
-    private void resetMekScheduling() {
-        mekFailures.clear();
-        mekReturns.clear();
-        mekReturnTargets.clear();
+    private void resetScheduling() {
+        physicalLanes.resetScheduling();
         lastAutoReturnTick = Long.MIN_VALUE;
-    }
-
-    private MekTarget mekTarget(LaneEnv env) {
-        return new MekTarget(env.level().dimension().location(),
-                MekanismMoreMachinesAdapter.resolveMainPos(env.level(), env.pos()).immutable());
-    }
-
-    private boolean dispatchReady(LaneCandidate candidate, IPatternDetails pattern, LaneEnv env, long tick) {
-        if (candidate.adapter() instanceof MekanismMoreMachinesAdapter mek) {
-            return env != null && mekFailures.isReady(new MekRequest(mekTarget(env), pattern,
-                    mek.dispatchMode(env.level(), env.pos())), tick);
-        }
-        return cooldownTable.isReady(candidate.lane(), tick);
-    }
-
-    private void dispatchFailed(LaneCandidate candidate, IPatternDetails pattern, LaneEnv env, long tick) {
-        if (candidate.adapter() instanceof MekanismMoreMachinesAdapter mek) {
-            if (env != null) mekFailures.recordFailure(new MekRequest(mekTarget(env), pattern,
-                    mek.dispatchMode(env.level(), env.pos())), tick);
-        } else cooldownTable.recordFailure(candidate.lane(), tick);
-    }
-
-    private void dispatchSucceeded(LaneCandidate candidate, LaneEnv env, long tick) {
-        cooldownTable.recordSuccess(candidate.lane());
-        if (candidate.adapter() instanceof MekanismMoreMachinesAdapter
-                && getProviderHost().getReturnMode() == ReturnMode.AUTO) {
-            var target = mekTarget(env);
-            mekReturnTargets.put(target, candidate.adapter());
-            mekReturns.wake(target, tick);
-            alertGridTick();
-        }
     }
 
     @Override
     public long getBatchCapacity(IPatternDetails details) {
         if (!getGridNode().isActive() || isBusy() || getCraftingLockedReason() != LockCraftingMode.NONE) return 0;
-        if (installedAdapterStack().getItem() instanceof ResonantPackagedCoreItem) {
-            return ResonantPackagedCoreItem.layout(installedAdapterStack()) != null
-                    && getAvailablePatterns().contains(details) && resonantPattern(details) != null ? 1 : 0;
+        var core = installedAdapterStack();
+        if (cores.exclusive(core)) {
+            return getAvailablePatterns().contains(details) && cores.accepts(core, details) ? 1 : 0;
         }
-        if (PackagedCoreBootstrap.isCorePattern(details) || !BatchCopies.eligible(details) || !batchControlsAllowDispatch()) return 1;
+        if (PackagedCoreDispatch.isCorePattern(details) || !BatchCopies.eligible(details) || !batchControlsAllowDispatch()) return 1;
         if (!getAvailablePatterns().contains(details)
                 || !(getProviderHost().getLevel() instanceof ServerLevel level)) return 0;
         long tick = level.getGameTime();
@@ -326,17 +232,12 @@ public class PackagedPatternProviderLogic extends StablePatternProviderLogic
         long capacity = 0;
         boolean ordinary = false;
         for (var candidate : binding.candidates()) {
-            if (candidate.mode() == BindingMode.VIRTUAL && candidate.adapter() instanceof LinearVirtualCraftingAdapter) {
-                if (candidate.adapter() instanceof UnboundedVirtualCraftingAdapter) return Long.MAX_VALUE;
-                capacity += virtualPushLimiter.remaining(candidate.lane(), tick);
-            } else if (candidate.mode() == BindingMode.REAL && candidate.adapter() instanceof InputBatchCraftingAdapter) {
-                var env = resolveLaneEnv(level, candidate);
-                if (env != null && dispatchReady(candidate, details, env, tick)) {
-                    if (candidate.adapter().canDispatch(env.level(), env.pos(), candidate.handle())) {
-                        capacity += inputBatchLimiter.remaining(candidate.lane(), tick);
-                    } else dispatchFailed(candidate, details, env, tick);
-                }
-            } else ordinary = true;
+            long available = candidate.mode() == BindingMode.VIRTUAL
+                    ? virtualLanes.capacity(candidate, tick)
+                    : physicalLanes.capacity(level, candidate, details, tick);
+            if (available == Long.MAX_VALUE) return Long.MAX_VALUE;
+            if (available < 0) ordinary = true;
+            else capacity += available;
         }
         return Math.max(capacity, ordinary ? 1 : 0);
     }
@@ -348,7 +249,7 @@ public class PackagedPatternProviderLogic extends StablePatternProviderLogic
     @Override
     public long pushBatch(IPatternDetails pattern, KeyCounter[] oneCopyTemplate, long maxCraft) {
         if (maxCraft <= 0) return 0;
-        if (PackagedCoreBootstrap.isCorePattern(pattern) || installedAdapterStack().getItem() instanceof ResonantPackagedCoreItem) {
+        if (PackagedCoreDispatch.isCorePattern(pattern) || cores.exclusive(installedAdapterStack())) {
             return oneCopyTemplate != null && pushPattern(pattern, BatchCopies.copy(oneCopyTemplate))
                     ? maxCraft - 1 : maxCraft;
         }
@@ -367,97 +268,25 @@ public class PackagedPatternProviderLogic extends StablePatternProviderLogic
                 if (remaining <= 0 || pendingBatchInputs.hasPending()) break;
                 var env = resolveLaneEnv(level, candidate);
                 if (env == null) continue;
-                long accepted = 0;
-                if (candidate.mode() == BindingMode.VIRTUAL
-                        && candidate.adapter() instanceof LinearVirtualCraftingAdapter adapter) {
-                    boolean unbounded = adapter instanceof UnboundedVirtualCraftingAdapter;
-                    long maximum = unbounded ? remaining
-                            : Math.min(remaining, virtualPushLimiter.remaining(candidate.lane(), tick));
-                    if (maximum <= 0 || !PatternProviderPowerCost.canAfford(grid, oneCopyCost)) continue;
-                    // Only adapters explicitly promising pure, linear evaluation enter this path.
-                    var result = adapter.planVirtualWithBinding(env.level(), env.pos(), pattern,
-                            BatchCopies.copy(oneCopyTemplate), candidate.handle(), getActionSource());
-                    if (result == null || result.outputs().isEmpty()) continue;
-                    maximum = Math.min(maximum, BatchCopies.maxScalableCopies(result.outputs()));
-                    long copies = BatchCopies.fittingLong(maximum,
-                            n -> PatternProviderPowerCost.canAfford(grid, oneCopyCost * n));
-                    if (copies <= 0) continue;
-                    List<GenericStack> outputs;
-                    try { outputs = BatchCopies.scale(result.outputs(), copies); }
-                    catch (ArithmeticException | IllegalArgumentException overflow) { continue; }
-                    var soundId = adapter.flushSoundId();
-                    if (!unbounded && !virtualPushLimiter.tryAcquire(candidate.lane(), tick, (int) copies)) continue;
-                    pendingOutputs.enqueue(outputs);
-                    remaining -= copies;
-                    pendingFlushSoundId = soundId;
-                    pendingFlushEffect = new PendingVirtualFlushEffect(adapter, env.level(), env.pos(), candidate.handle());
-                    accepted = copies;
-                } else if (candidate.mode() == BindingMode.REAL
-                        && candidate.adapter() instanceof InputBatchCraftingAdapter adapter) {
-                    if (!dispatchReady(candidate, pattern, env, tick)) continue;
-                    if (!adapter.canDispatch(env.level(), env.pos(), candidate.handle())) {
-                        dispatchFailed(candidate, pattern, env, tick);
-                        continue;
-                    }
-                    if (!(adapter instanceof MekanismMoreMachinesAdapter)
-                            && getProviderHost().getReturnMode() == ReturnMode.AUTO) {
-                        insertOutputsToReturnInv(adapter.extractOutputs(env.level(), env.pos(),
-                                getOrBuildOutputFilter(), getActionSource(), adapterScope()));
-                    }
-                    var plan = adapter.planWithBinding(env.level(), env.pos(), pattern,
-                            BatchCopies.copy(oneCopyTemplate), candidate.handle(), getActionSource(), adapterScope());
-                    var ports = PendingBatchInputs.prepare(plan, adapter);
-                    if (ports.isEmpty()) {
-                        dispatchFailed(candidate, pattern, env, tick);
-                        continue;
-                    }
-                    int maximum = (int) Math.min(remaining, inputBatchLimiter.remaining(candidate.lane(), tick));
-                    int copies;
-                    if (adapter.hasExactBatchInputReceipts()) {
-                        int affordable = PatternProviderPowerCost.affordableCopies(grid, oneCopyCost, maximum);
-                        copies = PendingBatchInputs.fittingByReceipt(ports, affordable,
-                                delivery -> adapter.batchInputAmountLimit(delivery.stack()),
-                                delivery -> insertBatchDelivery(level, delivery, Actionable.SIMULATE));
-                    } else {
-                        // Preserve probe order for integrations without exact partial-receipt semantics.
-                        copies = BatchCopies.fitting(maximum, n -> {
-                            if (!PatternProviderPowerCost.canAfford(grid, oneCopyCost * n)) return false;
-                            try {
-                                for (var port : ports) {
-                                    var delivery = port.withAmount(Math.multiplyExact(port.stack().amount(), n));
-                                    if (insertBatchDelivery(level, delivery, Actionable.SIMULATE) < delivery.stack().amount()) return false;
-                                }
-                                return true;
-                            } catch (ArithmeticException overflow) { return false; }
-                        });
-                    }
-                    if (copies <= 0) {
-                        dispatchFailed(candidate, pattern, env, tick);
-                        continue;
-                    }
-                    if (!inputBatchLimiter.tryAcquire(candidate.lane(), tick, copies)) continue;
-                    // Ownership transfers for the entire accepted batch. A MODULATE race cannot return
-                    // a partial template to the CPU: persist every unfinished port and retry it instead.
-                    pendingBatchInputs.adopt(PendingBatchInputs.scale(ports, copies));
-                    remaining -= copies;
-                    dispatchSucceeded(candidate, env, tick);
-                    accepted = copies;
-                }
-                if (accepted > 0) {
-                    PatternProviderPowerCost.consumeRaw(grid, oneCopyCost * accepted);
-                    recordSuccessfulPush(pattern);
-                    getProviderHost().saveChanges();
-                    alertGridTick();
-                    if (pendingBatchInputs.hasPending()) {
-                        try {
-                            pendingBatchInputs.deliver(delivery -> insertBatchDelivery(level, delivery, Actionable.MODULATE));
-                        } finally { getProviderHost().saveChanges(); }
-                    }
+                boolean virtual = candidate.mode() == BindingMode.VIRTUAL;
+                long accepted = virtual
+                        ? virtualLanes.acceptBatch(candidate, env, pattern, oneCopyTemplate, remaining, tick, grid, oneCopyCost)
+                        : physicalLanes.acceptBatch(level, candidate, env, pattern, oneCopyTemplate, remaining, tick, grid, oneCopyCost);
+                if (accepted <= 0) continue;
+                remaining -= accepted;
+                accountForAcceptedPush(pattern, grid, oneCopyCost * accepted);
+                getProviderHost().saveChanges();
+                alertGridTick();
+                if (pendingBatchInputs.hasPending()) {
+                    try {
+                        pendingBatchInputs.deliver(delivery -> insertBatchDelivery(level, delivery, Actionable.MODULATE));
+                    } finally { getProviderHost().saveChanges(); }
                 }
             }
         } catch (RuntimeException | LinkageError failure) {
             // Thunderbolt refunds the entire call if pushBatch throws. Once outputs or physical
             // inputs are owned here, only the not-yet-accepted copies may go back to the CPU.
+            if (remaining < maxCraft) notifyOwnedResources();
             appeng.core.AELog.warn("[ae2ltpp] Batch dispatch stopped after accepting %d copies: %s",
                     maxCraft - remaining, failure);
         }
@@ -468,9 +297,8 @@ public class PackagedPatternProviderLogic extends StablePatternProviderLogic
         var targetLevel = providerLevel.getServer().getLevel(ResourceKey.create(Registries.DIMENSION, delivery.dimension()));
         if (targetLevel == null || !targetLevel.isLoaded(delivery.pos())
                 || !BuiltInRegistries.BLOCK.getKey(targetLevel.getBlockState(delivery.pos()).getBlock()).equals(delivery.block())) return 0;
-        if (delivery.adapter().equals(AdapterIds.RESONANT)) {
-            // Routed inputs are already accepted and paid for. Keep their original destination after core changes.
-            return mode == Actionable.MODULATE ? ResonantDispatch.insert(targetLevel, delivery, getActionSource()) : 0;
+        if (PackagedCoreDispatch.owns(delivery)) {
+            return PackagedCoreDispatch.insert(targetLevel, delivery, mode, getActionSource());
         }
         var adapter = MultiblockAdapterRegistry.inputBatchAdapter(delivery.adapter());
         return adapter == null ? 0 : adapter.insertBatchInput(targetLevel, delivery.pos(), delivery.face(),
@@ -493,11 +321,7 @@ public class PackagedPatternProviderLogic extends StablePatternProviderLogic
         String outputsTag = tag.contains(TAG_PENDING_OUTPUTS, Tag.TAG_LIST)
                 ? TAG_PENDING_OUTPUTS : TAG_LEGACY_VIRTUAL_OUTPUTS;
         pendingOutputs.readFromNBT(tag.getList(outputsTag, Tag.TAG_COMPOUND), registries);
-        virtualPushLimiter.clear();
-        inputBatchLimiter.clear();
-        resetMekScheduling();
-        pendingFlushEffect = null;
-        pendingFlushSoundId = null;
+        clearDispatchState();
     }
 
     @Override
@@ -536,11 +360,13 @@ public class PackagedPatternProviderLogic extends StablePatternProviderLogic
         super.clearContent();
         pendingOutputs.clear();
         pendingBatchInputs.clear();
-        virtualPushLimiter.clear();
-        inputBatchLimiter.clear();
-        resetMekScheduling();
-        pendingFlushEffect = null;
-        pendingFlushSoundId = null;
+        clearDispatchState();
+    }
+
+    private void clearDispatchState() {
+        virtualLanes.clear();
+        physicalLanes.clearLimiter();
+        resetScheduling();
     }
 
     // ===== Push path =====
@@ -569,254 +395,40 @@ public class PackagedPatternProviderLogic extends StablePatternProviderLogic
             return false;
         }
 
-        // Recheck the live installed core only when the craft can actually complete.
-        // It stays available throughout planning and prerequisite crafts, and never enters CPU inputs.
-        if (getProviderHost() instanceof com.moakiee.ae2lt.packaged.blockentity.PackagedPatternProviderBlockEntity packaged
-                && PackagedCoreBootstrap.isCorePattern(patternDetails)) {
-            for (var holder : sl.getRecipeManager().getAllRecipesFor(com.moakiee.ae2lt.packaged.recipe.CoreUpgradeRecipes.TYPE.get())) {
-                var recipe = holder.value();
-                int mode = recipe.completionMode(installedAdapterStack(), patternDetails, inputHolder);
-                if (mode < 0) continue;
-                // A local installation order owns the real output receipt. Never fake a terminal's item delivery.
-                if (mode == 0 && !packaged.getCoreOrder().awaitsInstallation(AEItemKey.of(recipe.result()))) continue;
-                if (mode == 0) packaged.getAdapterInv().setItemDirect(0, ItemStack.EMPTY);
-                enqueuePendingOutputs(List.of(new GenericStack(AEItemKey.of(recipe.result()), 1)));
-                PatternProviderPowerCost.consumeRaw(grid, cost);
-                recordSuccessfulPush(patternDetails);
-                return true;
-            }
-        }
-        long gameTick = sl.getGameTime();
-        if (installedAdapterStack().getItem() instanceof ResonantPackagedCoreItem) {
-            var layout = ResonantPackagedCoreItem.layout(installedAdapterStack());
-            return layout != null && tryResonantPush(sl, layout, patternDetails, inputHolder, cost, gameTick);
-        }
-        var binding = getOrComputeBinding(sl, patternDetails, gameTick);
-        if (!binding.isMatched()) {
-            return false;
-        }
-
-        if (tryVirtualPush(sl, patternDetails, inputHolder, binding, gameTick)) {
-            PatternProviderPowerCost.consumeRaw(grid, cost);
-            recordSuccessfulPush(patternDetails);
-            return true;
-        }
-
-        if (tryRealDispatch(sl, patternDetails, inputHolder, binding, gameTick)) {
-            PatternProviderPowerCost.consumeRaw(grid, cost);
-            recordSuccessfulPush(patternDetails);
-            return true;
-        }
-
-        return false;
-    }
-
-    private List<ResonantDispatch.Anchor> resonantAnchors(ServerLevel level, ResonantLayout layout, long tick) {
-        var anchors = new ArrayList<ResonantDispatch.Anchor>();
-        if (getProviderHost().getProviderMode() == ProviderMode.NORMAL) {
-            for (var face : getProviderHost().getTargets()) {
-                var anchor = new ResonantDispatch.Anchor(level, getProviderHost().getBlockPos().relative(face), face.getOpposite());
-                if (ResonantDispatch.validAnchor(layout, anchor)) anchors.add(anchor);
-            }
-        } else {
-            for (var connection : getValidConnections(level, tick)) {
-                var targetLevel = level.getServer().getLevel(connection.dimension());
-                if (targetLevel == null) continue;
-                var anchor = new ResonantDispatch.Anchor(targetLevel, connection.pos(), connection.boundFace());
-                if (ResonantDispatch.validAnchor(layout, anchor)) anchors.add(anchor);
-            }
-        }
-        return anchors;
-    }
-
-    private boolean tryResonantPush(ServerLevel level, ResonantLayout layout, IPatternDetails pattern,
-                                    KeyCounter[] inputs, double cost, long tick) {
-        var data = resonantPattern(pattern);
-        if (data == null) return false;
-        var anchors = resonantAnchors(level, layout, tick);
-        for (int i = 0; i < anchors.size(); i++) {
-            int index = Math.floorMod(realPushRoundRobin + i, anchors.size());
-            var anchor = anchors.get(index);
-            var deliveries = ResonantDispatch.plan(layout, data, inputs, anchor, getProviderHost().getBlockPos());
-            if (deliveries == null) continue;
-            try {
-                if (!ResonantDispatch.canInsertAll(anchor.level(), deliveries, getActionSource(), isBlocking(),
-                        ((PatternProviderLogicAccessor) this).ae2ltpp$getPatternInputs())) continue;
-            } catch (RuntimeException | LinkageError failure) {
-                appeng.core.AELog.warn("[ae2ltpp] Resonant target simulation failed: %s", failure);
-                continue;
-            }
-            // Acquire the complete craft before any native insertion. A partial receipt can never refund the CPU.
-            pendingBatchInputs.adopt(deliveries);
-            realPushRoundRobin = (index + 1) % anchors.size();
-            try {
-                getProviderHost().saveChanges();
-                PatternProviderPowerCost.consumeRaw(getGridNode().getGrid(), cost);
-                recordSuccessfulPush(pattern);
-                pendingBatchInputs.deliver(delivery -> insertBatchDelivery(level, delivery, Actionable.MODULATE));
-            } catch (RuntimeException | LinkageError failure) {
-                appeng.core.AELog.warn("[ae2ltpp] Resonant craft accepted; preserving undelivered inputs: %s", failure);
-            } finally {
-                getProviderHost().saveChanges();
-                alertGridTick();
-            }
-            return true;
-        }
-        return false;
-    }
-
-    @Nullable
-    private ResonantPatternAccess.Data resonantPattern(IPatternDetails pattern) {
-        return resonantPatterns.computeIfAbsent(pattern, p -> java.util.Optional.ofNullable(ResonantPatternAccess.read(p)))
-                .orElse(null);
-    }
-
-    /**
-     * Tries to admit a single virtual craft into the batch accumulator.
-     * One push acquires at most one lane: AE views the push as a single
-     * completed craft, regardless of how many candidates exist.
-     */
-    private boolean tryVirtualPush(ServerLevel level, IPatternDetails pattern, KeyCounter[] inputs,
-                                   PatternBinding binding, long gameTick) {
-        for (var candidate : binding.candidates()) {
-            if (candidate.mode() != BindingMode.VIRTUAL) {
-                continue;
-            }
-            boolean unbounded = candidate.adapter() instanceof UnboundedVirtualCraftingAdapter;
-            if (!unbounded && !virtualPushLimiter.hasCapacity(candidate.lane(), gameTick)) {
-                continue;
-            }
-
-            var env = resolveLaneEnv(level, candidate);
-            if (env == null) {
-                continue;
-            }
-
-            if (!(candidate.adapter() instanceof VirtualCraftingAdapter virtualAdapter)) {
-                continue;
-            }
-
-            var result = virtualAdapter.planVirtualWithBinding(
-                    env.level(), env.pos(), pattern, inputs, candidate.handle(), getActionSource());
-            if (result == null || result.outputs().isEmpty()) {
-                continue;
-            }
-
-            if (!unbounded && !virtualPushLimiter.tryAcquire(candidate.lane(), gameTick)) {
-                continue;
-            }
-            enqueuePendingOutputs(result.outputs());
-            // Remember the adapter's flush cue for the next batch surface;
-            // last-write-wins is fine because providers typically border one
-            // machine kind and players hear at most one cue per 10t window.
-            var sid = virtualAdapter.flushSoundId();
-            if (sid != null) {
-                pendingFlushSoundId = sid;
-            }
-            pendingFlushEffect = new PendingVirtualFlushEffect(
-                    virtualAdapter, env.level(), env.pos(), candidate.handle());
-            return true;
-        }
-        return false;
-    }
-
-    /**
-     * Tries to dispatch one real candidate using the three-step flow:
-     * optionally extract, gate on {@code canDispatch}, then plan + execute.
-     */
-    private boolean tryRealDispatch(ServerLevel level, IPatternDetails pattern, KeyCounter[] inputs,
-                                    PatternBinding binding, long gameTick) {
-        var realCandidates = new ArrayList<LaneCandidate>();
-        for (var c : binding.candidates()) {
-            if (c.mode() == BindingMode.REAL) {
-                realCandidates.add(c);
-            }
-        }
-        if (realCandidates.isEmpty()) {
-            return false;
-        }
-
-        int total = realCandidates.size();
-        var filter = getOrBuildOutputFilter();
-        for (int i = 0; i < total; i++) {
-            int idx = Math.floorMod(realPushRoundRobin + i, total);
-            var candidate = realCandidates.get(idx);
-
-            var env = resolveLaneEnv(level, candidate);
-            if (!dispatchReady(candidate, pattern, env, gameTick)) continue;
-            if (env == null) {
-                dispatchFailed(candidate, pattern, env, gameTick);
-                continue;
-            }
-
-            // OFF means the provider must not pull completed products from the
-            // machine. Previously this pre-dispatch cleanup ran unconditionally,
-            // which made auto-return effectively active even while its GUI button
-            // showed OFF.
-            if (!(candidate.adapter() instanceof MekanismMoreMachinesAdapter)
-                    && getProviderHost().getReturnMode() == ReturnMode.AUTO) {
-                var extracted = candidate.adapter().extractOutputs(
-                        env.level(), env.pos(), filter, getActionSource(), adapterScope());
-                if (!extracted.isEmpty()) {
-                    insertOutputsToReturnInv(extracted);
-                }
-            }
-
-            // 1. Cheap gate: is the machine accepting?
-            if (!candidate.adapter().canDispatch(env.level(), env.pos(), candidate.handle())) {
-                dispatchFailed(candidate, pattern, env, gameTick);
-                continue;
-            }
-
-            if (isBlocking() && candidate.adapter() instanceof MekanismMoreMachinesAdapter mek
-                    && mek.containsPatternInput(env.level(), env.pos(),
-                            ((com.moakiee.ae2lt.packaged.mixin.PatternProviderLogicAccessor) this).ae2ltpp$getPatternInputs())) {
-                dispatchFailed(candidate, pattern, env, gameTick);
-                continue;
-            }
-
-            // 2. Build and execute the plan
-            var plan = candidate.adapter().planWithBinding(
-                    env.level(), env.pos(), pattern, inputs, candidate.handle(),
-                    getActionSource(), adapterScope());
-            boolean success;
-            if (candidate.adapter() instanceof MekanismMoreMachinesAdapter mek) {
-                success = dispatchMekInputs(level, plan, mek);
+        if (!cores.tryUpgrade(sl, patternDetails, inputHolder)) {
+            long tick = sl.getGameTime();
+            var core = installedAdapterStack();
+            if (cores.exclusive(core)) {
+                if (!cores.tryRoute(sl, core, patternDetails, inputHolder, tick)) return false;
             } else {
-                success = plan != null && DispatchExecutor.execute(plan, getActionSource(), this::enqueuePendingOutputs).success();
+                var binding = getOrComputeBinding(sl, patternDetails, tick);
+                if (!binding.isMatched()) return false;
+                if (!virtualLanes.trySingle(sl, patternDetails, inputHolder, binding, tick)
+                        && !physicalLanes.trySingle(sl, patternDetails, inputHolder, binding, tick)) return false;
             }
-            if (!success) {
-                dispatchFailed(candidate, pattern, env, gameTick);
-                continue;
-            }
-
-            dispatchSucceeded(candidate, env, gameTick);
-            realPushRoundRobin = (idx + 1) % total;
-            return true;
         }
-        return false;
-    }
 
-    private boolean dispatchMekInputs(ServerLevel level,
-                                      com.moakiee.ae2lt.packaged.logic.multiblock.DispatchPlan plan,
-                                      MekanismMoreMachinesAdapter adapter) {
-        var ports = PendingBatchInputs.prepare(plan, adapter);
-        if (ports.isEmpty()) return false;
-        for (var delivery : ports) {
-            if (insertBatchDelivery(level, delivery, Actionable.SIMULATE) < delivery.stack().amount()) return false;
-        }
-        // Once accepted, keep the exact unfinished ports, just like AE2's send list.
-        pendingBatchInputs.adopt(ports);
-        getProviderHost().saveChanges();
-        alertGridTick();
+        // All modules have now accepted this craft. A notification or delivery failure cannot
+        // undo that receipt. Grouped ports and routed cores both use the saved destinations.
+        boolean routed = pendingBatchInputs.hasPending();
         try {
-            pendingBatchInputs.deliver(delivery -> insertBatchDelivery(level, delivery, Actionable.MODULATE));
+            if (routed) markOwnedResourcesDirty();
+            accountForAcceptedPush(patternDetails, grid, cost);
+            if (routed) pendingBatchInputs.deliver(delivery -> insertBatchDelivery(sl, delivery, Actionable.MODULATE));
         } catch (RuntimeException | LinkageError failure) {
-            appeng.core.AELog.warn("[ae2ltpp] Accepted MekMM input delivery interrupted: %s", failure.toString());
+            appeng.core.AELog.warn("[ae2ltpp] Craft accepted; preserving known remainders: %s", failure);
         } finally {
-            getProviderHost().saveChanges();
+            if (routed) notifyOwnedResources();
         }
         return true;
+    }
+
+    private void accountForAcceptedPush(IPatternDetails pattern, IGrid grid, double cost) {
+        try {
+            PatternProviderPowerCost.consumeRaw(grid, cost);
+        } finally {
+            recordSuccessfulPush(pattern);
+        }
     }
 
     // ===== Tick =====
@@ -844,7 +456,7 @@ public class PackagedPatternProviderLogic extends StablePatternProviderLogic
         // IDLE is exactly GRID_TICK_MAX in AE2. If interrupted early, stay urgent until the next
         // regular poll instead of overshooting a deadline. Pushes and state changes already alert the grid.
         return elapsed >= 0 && elapsed <= AUTO_RETURN_INTERVAL_TICKS - GRID_TICK_MAX
-                && mekReturns.nextPollTick() - tick >= GRID_TICK_MAX;
+                && physicalLanes.nextPollTick() - tick >= GRID_TICK_MAX;
     }
 
     @Override
@@ -859,23 +471,12 @@ public class PackagedPatternProviderLogic extends StablePatternProviderLogic
         }
         long gameTick = sl.getGameTime();
 
-        if (pendingBatchInputs.hasPending() && getGridNode().isActive()) {
-            try {
-                pendingBatchInputs.deliver(delivery -> insertBatchDelivery(sl, delivery, Actionable.MODULATE));
-            } catch (RuntimeException | LinkageError failure) {
-                appeng.core.AELog.warn("[ae2ltpp] Pending input delivery stopped; retaining known remainders: %s", failure);
-            } finally {
-                getProviderHost().saveChanges();
-            }
+        if (pendingBatchInputs.hasPending() && getGridNode().isActive()
+                && retryInputs(pendingBatchInputs, delivery -> insertBatchDelivery(sl, delivery, Actionable.MODULATE))) {
+            getProviderHost().saveChanges();
         }
 
-        // Each receipt is deducted separately; a blocked return inventory keeps
-        // its exact undelivered balance in the persistent queue.
-        if (pendingOutputs.tickFlush(gameTick, this::deliverOutput)) {
-            getProviderHost().saveChanges();
-            runPendingFlushEffect();
-            playFlushSound(sl);
-        }
+        flushPendingOutputs(gameTick, false);
 
         if (getProviderHost().getReturnMode() != ReturnMode.AUTO || !getGridNode().isActive()) {
             return;
@@ -883,115 +484,32 @@ public class PackagedPatternProviderLogic extends StablePatternProviderLogic
 
         boolean regularDue = lastAutoReturnTick == Long.MIN_VALUE
                 || gameTick - lastAutoReturnTick >= AUTO_RETURN_INTERVAL_TICKS;
-        if (installedAdapterStack().getItem() instanceof ResonantPackagedCoreItem) {
-            var layout = ResonantPackagedCoreItem.layout(installedAdapterStack());
-            if (regularDue && !pendingBatchInputs.hasPending()) {
-                if (layout != null) {
-                    for (var anchor : resonantAnchors(sl, layout, gameTick)) {
-                        try {
-                            ResonantDispatch.extractOutputs(layout, anchor, getProviderHost().getBlockPos(),
-                                    getOrBuildOutputFilter(), getActionSource(), stack -> enqueuePendingOutputs(List.of(stack)));
-                        } catch (RuntimeException | LinkageError failure) {
-                            appeng.core.AELog.warn("[ae2ltpp] Resonant output collection stopped: %s", failure);
-                        }
-                    }
-                }
-                lastAutoReturnTick = gameTick;
-            }
-            return;
-        }
-        if (regularDue || mekReturns.hasDue(gameTick)) {
-            runAutoReturnTick(sl, gameTick, regularDue);
-            if (regularDue) lastAutoReturnTick = gameTick;
+        var core = installedAdapterStack();
+        boolean exclusive = cores.exclusive(core);
+        if (exclusive && (!regularDue || pendingBatchInputs.hasPending())) return;
+        if (!regularDue && physicalLanes.nextPollTick() > gameTick) return;
+        // A synchronous neighbor change during extraction must leave discovery due again.
+        if (regularDue) lastAutoReturnTick = gameTick;
+        try {
+            if (exclusive) cores.collectOutputs(sl, core, gameTick);
+            else physicalLanes.collectOutputs(sl, gameTick, regularDue);
+        } catch (RuntimeException | LinkageError failure) {
+            if (regularDue) lastAutoReturnTick = Long.MIN_VALUE;
+            throw failure;
         }
     }
 
-    private void runAutoReturnTick(ServerLevel level, long gameTick, boolean regularDue) {
-        var filter = getOrBuildOutputFilter();
-        if (filter.isEmpty()) {
-            mekReturns.clear();
-            mekReturnTargets.clear();
-            return;
+    /** A blocked port is polled every tick. Persist only a change of input ownership. */
+    static boolean retryInputs(PendingBatchInputs inputs, ToLongFunction<PendingBatchInputs.Delivery> sink) {
+        var delivery = new DeliveryTracker<>(sink);
+        try {
+            inputs.deliver(delivery);
+            return delivery.receipts != 0;
+        } catch (RuntimeException | LinkageError failure) {
+            // An uncertain receipt removes that port from automatic retry, even on the first input.
+            appeng.core.AELog.warn("[ae2ltpp] Pending input delivery stopped; retaining known remainders: %s", failure);
+            return true;
         }
-        if (!regularDue) {
-            // Fast polls reuse discovered controllers instead of searching every wireless adapter.
-            for (var entry : mekReturnTargets.entrySet()) {
-                var target = entry.getKey();
-                if (!mekReturns.isDue(target, gameTick)) continue;
-                var targetLevel = level.getServer().getLevel(ResourceKey.create(Registries.DIMENSION, target.dimension()));
-                if (targetLevel == null || !targetLevel.isLoaded(target.controller())) {
-                    mekReturns.record(target, gameTick, false);
-                    continue;
-                }
-                collectMekOutputs(entry.getValue(), targetLevel, target, filter, gameTick);
-            }
-            return;
-        }
-        var seen = new HashSet<MekTarget>();
-        if (getProviderHost().getProviderMode() == ProviderMode.NORMAL) {
-            autoReturnNormal(level, filter, gameTick, regularDue, seen);
-        } else {
-            autoReturnWireless(level, filter, gameTick, regularDue, seen);
-        }
-        mekReturns.retainAll(seen);
-        mekReturnTargets.keySet().retainAll(seen);
-    }
-
-    private void autoReturnNormal(ServerLevel level, AllowedOutputFilter filter,
-                                  long gameTick, boolean regularDue, Set<MekTarget> seen) {
-        for (var face : neighborIndex.adapterFaces(level)) {
-            var adapter = neighborIndex.getAdapter(face);
-            if (adapter == null || adapter instanceof VirtualCraftingAdapter) {
-                continue;
-            }
-            var pos = getProviderHost().getBlockPos().relative(face);
-            pollOutputs(adapter, level, pos, filter, gameTick, regularDue, seen);
-        }
-    }
-
-    private void autoReturnWireless(ServerLevel providerLevel,
-                                     AllowedOutputFilter filter,
-                                     long gameTick, boolean regularDue, Set<MekTarget> seen) {
-        var valid = getValidConnections(providerLevel, gameTick);
-        if (valid.isEmpty()) {
-            return;
-        }
-        var server = providerLevel.getServer();
-        for (var conn : valid) {
-            var targetLevel = server.getLevel(conn.dimension());
-            if (targetLevel == null || !targetLevel.isLoaded(conn.pos())) {
-                continue;
-            }
-            // BE may be null for block-only targets; pass through to find
-            // regardless so each adapter can decide whether it applies.
-            var be = targetLevel.getBlockEntity(conn.pos());
-            var adapter = MultiblockAdapterRegistry.find(targetLevel, conn.pos(), be);
-            if (adapter == null || adapter instanceof VirtualCraftingAdapter) {
-                continue;
-            }
-            pollOutputs(adapter, targetLevel, conn.pos(), filter, gameTick, regularDue, seen);
-        }
-    }
-
-    private void pollOutputs(MultiblockAdapter adapter, ServerLevel level, BlockPos pos,
-                             AllowedOutputFilter filter, long tick, boolean regularDue, Set<MekTarget> seen) {
-        if (adapter instanceof MekanismMoreMachinesAdapter) {
-            var target = mekTarget(new LaneEnv(level, pos));
-            mekReturnTargets.put(target, adapter);
-            if (!seen.add(target) || !mekReturns.isDue(target, tick)) return;
-            collectMekOutputs(adapter, level, target, filter, tick);
-            return;
-        }
-        if (!regularDue) return;
-        var outputs = adapter.extractOutputs(level, pos, filter, getActionSource(), adapterScope());
-        if (!outputs.isEmpty()) insertOutputsToReturnInv(outputs);
-    }
-
-    private void collectMekOutputs(MultiblockAdapter adapter, ServerLevel level, MekTarget target,
-                                   AllowedOutputFilter filter, long tick) {
-        var outputs = adapter.extractOutputs(level, target.controller(), filter, getActionSource(), adapterScope());
-        mekReturns.record(target, tick, !outputs.isEmpty());
-        if (!outputs.isEmpty()) insertOutputsToReturnInv(outputs);
     }
 
     // ===== Binding =====
@@ -1021,7 +539,7 @@ public class PackagedPatternProviderLogic extends StablePatternProviderLogic
 
         for (var adapter : MultiblockAdapterRegistry.activeAdapters()) {
             if (!(adapter instanceof ProviderInternalCraftingAdapter internal)
-                    || !isAdapterUnlocked(adapter, level, getProviderHost().getBlockPos(), installedCard)) continue;
+                    || !PackagedCoreDispatch.canBind(adapter, level, getProviderHost().getBlockPos(), installedCard, null)) continue;
             var result = adapter.bind(level, getProviderHost().getBlockPos(), pattern);
             if (result != null && result.mode() == BindingMode.VIRTUAL) {
                 candidates.add(new LaneCandidate(new LaneKey.InternalLane(internal.internalLaneId()),
@@ -1038,8 +556,7 @@ public class PackagedPatternProviderLogic extends StablePatternProviderLogic
                     continue;
                 }
                 var pos = getProviderHost().getBlockPos().relative(face);
-                if (!isAdapterUnlocked(adapter, level, pos, installedCard)
-                        && !PackagedCoreBootstrap.allows(pattern, adapter.requiredAdapterId(level, pos))) {
+                if (!PackagedCoreDispatch.canBind(adapter, level, pos, installedCard, pattern)) {
                     continue;
                 }
                 var result = adapter.bind(level, pos, pattern);
@@ -1062,8 +579,7 @@ public class PackagedPatternProviderLogic extends StablePatternProviderLogic
                 if (adapter == null) {
                     continue;
                 }
-                if (!isAdapterUnlocked(adapter, targetLevel, conn.pos(), installedCard)
-                        && !PackagedCoreBootstrap.allows(pattern, adapter.requiredAdapterId(targetLevel, conn.pos()))) {
+                if (!PackagedCoreDispatch.canBind(adapter, targetLevel, conn.pos(), installedCard, pattern)) {
                     continue;
                 }
                 var result = adapter.bind(targetLevel, conn.pos(), pattern);
@@ -1090,8 +606,8 @@ public class PackagedPatternProviderLogic extends StablePatternProviderLogic
         if (lane instanceof LaneKey.InternalLane internalLane) {
             if (!(candidate.adapter() instanceof ProviderInternalCraftingAdapter internal)
                     || !internal.internalLaneId().equals(internalLane.adapterId())
-                    || !isAdapterUnlocked(candidate.adapter(), providerLevel,
-                            getProviderHost().getBlockPos(), installedAdapterStack())) return null;
+                    || !PackagedCoreDispatch.canBind(candidate.adapter(), providerLevel,
+                            getProviderHost().getBlockPos(), installedAdapterStack(), null)) return null;
             return new LaneEnv(providerLevel, getProviderHost().getBlockPos());
         }
         if (lane instanceof LaneKey.FaceLane(Direction face)) {
@@ -1136,9 +652,8 @@ public class PackagedPatternProviderLogic extends StablePatternProviderLogic
         for (var conn : getProviderHost().getConnections()) {
             active.add(new LaneKey.ConnLane(conn));
         }
-        cooldownTable.retainAll(active);
-        virtualPushLimiter.retainAll(active);
-        inputBatchLimiter.retainAll(active);
+        physicalLanes.retainAll(active);
+        virtualLanes.retainAll(active);
     }
 
     // ===== Output delivery =====
@@ -1160,85 +675,74 @@ public class PackagedPatternProviderLogic extends StablePatternProviderLogic
         // Take ownership of the entire extraction before attempting delivery.
         // A full return inventory or a later failed delivery cannot lose the tail.
         enqueuePendingOutputs(outputs);
+        flushPendingOutputs(0, true);
+    }
+
+    private void flushPendingOutputs(long gameTick, boolean immediate) {
+        long before = outputDelivery.receipts;
         try {
-            pendingOutputs.deliver(this::deliverOutput);
-            runPendingFlushEffect();
-            if (getProviderHost().getLevel() instanceof ServerLevel level) playFlushSound(level);
+            if (immediate) pendingOutputs.deliver(outputDelivery);
+            else pendingOutputs.tickFlush(gameTick, outputDelivery);
         } finally {
-            getProviderHost().saveChanges();
+            // An earlier key may have been accepted before a later delivery failed.
+            if (outputDelivery.receipts != before) {
+                try {
+                    getProviderHost().saveChanges();
+                } catch (RuntimeException | LinkageError failure) {
+                    appeng.core.AELog.warn("[ae2ltpp] Cannot mark delivered outputs dirty: %s", failure);
+                }
+            }
         }
+        // A due flush can be fully rejected. Keep the arrival cue for the first receipt.
+        if (outputDelivery.receipts == before) return;
+        virtualLanes.onReceipt();
     }
 
     private long deliverOutput(GenericStack stack) {
-        var grid = getGridNode().getGrid();
-        long affordable = PatternProviderPowerCost.maxAffordable(grid, stack.what(), stack.amount());
-        if (affordable <= 0) return 0;
-        long inserted = getInternalReturnInv().insert(0, stack.what(), affordable, Actionable.MODULATE);
-        if (inserted > 0) PatternProviderPowerCost.consume(grid, stack.what(), inserted);
-        return inserted;
+        // Resolve at delivery time so a host overriding getInternalReturnInv()
+        // retains the same inventory for queued, external and removal paths.
+        var paidReturns = new InsertOnlyPatternProviderReturnInventory(getInternalReturnInv(), this);
+        return paidReturns.insert(0, stack.what(), stack.amount(), Actionable.MODULATE);
+    }
+
+    /** Count receipts, not units: pending totals can span multiple long-sized chunks. */
+    private static final class DeliveryTracker<T> implements ToLongFunction<T> {
+        private final ToLongFunction<T> sink;
+        private long receipts;
+
+        DeliveryTracker(ToLongFunction<T> sink) {
+            this.sink = sink;
+        }
+
+        @Override
+        public long applyAsLong(T value) {
+            long accepted = sink.applyAsLong(value);
+            if (accepted > 0) receipts++;
+            return accepted;
+        }
     }
 
     private void enqueuePendingOutputs(List<GenericStack> outputs) {
         if (outputs.isEmpty()) return;
         pendingOutputs.enqueue(outputs);
+        notifyOwnedResources();
+    }
+
+    private void markOwnedResourcesDirty() {
         try {
             getProviderHost().saveChanges();
+        } catch (RuntimeException | LinkageError failure) {
+            appeng.core.AELog.warn("[ae2ltpp] Cannot mark owned resources dirty: %s", failure);
+        }
+    }
+
+    private void notifyOwnedResources() {
+        markOwnedResourcesDirty();
+        try {
             alertGridTick();
         } catch (RuntimeException | LinkageError failure) {
-            // Ownership is already in the persistent buffer; throwing would let the CPU refund again.
-            appeng.core.AELog.warn("[ae2ltpp] Pending outputs retained, but host notification failed: %s", failure);
+            appeng.core.AELog.warn("[ae2ltpp] Resources retained, but host notification failed: %s", failure);
         }
-    }
-
-    /**
-     * Optional "products arrived" cue, played at the provider after a virtual
-     * batch surfaces. Only fires when the contributing adapter explicitly
-     * supplies a signature sound id via
-     * {@link VirtualCraftingAdapter#flushSoundId()}; adapters that don't
-     * (e.g. plain crafting tables) stay silent — the player already hears
-     * their AE terminal click on receipt, so a generic chime would be noise.
-     *
-     * <p>Volume / pitch are tuned low so cluster setups (many providers
-     * flushing in the same tick) don't roar.
-     */
-    private void playFlushSound(ServerLevel level) {
-        var sound = resolveFlushSoundEvent();
-        // Consume the cached id either way so a stale id from one batch can't
-        // bleed into the next; the next push will set a fresh one.
-        pendingFlushSoundId = null;
-        if (sound == null) {
-            return;
-        }
-        var pos = getProviderHost().getBlockPos();
-        level.playSound(null, pos,
-                sound,
-                SoundSource.BLOCKS,
-                0.5f, 1.0f);
-    }
-
-    /**
-     * Looks up the most recently cached sound id in the live registry.
-     * Returns {@code null} when there's no cached id, or when the id resolves
-     * to nothing (mod absent / sound renamed) — callers fall back to the
-     * generic cue in that case.
-     */
-    @Nullable
-    private SoundEvent resolveFlushSoundEvent() {
-        var id = pendingFlushSoundId;
-        if (id == null) {
-            return null;
-        }
-        return BuiltInRegistries.SOUND_EVENT.get(id);
-    }
-
-    private void runPendingFlushEffect() {
-        var effect = pendingFlushEffect;
-        pendingFlushEffect = null;
-        if (effect == null) {
-            return;
-        }
-        effect.adapter().onVirtualBatchFlush(
-                effect.level(), effect.pos(), effect.handle(), getActionSource());
     }
 
     // ===== Packaged core gating =====
@@ -1254,32 +758,40 @@ public class PackagedPatternProviderLogic extends StablePatternProviderLogic
         return ItemStack.EMPTY;
     }
 
-    /**
-     * Decides whether the adapter at {@code pos} is allowed to participate in
-     * binding given the currently-installed packaged core. Adapters whose
-     * {@code requiredAdapterId} returns null are always allowed; otherwise the
-     * installed core must {@link MultiblockAdapterItem#covers} the required id
-     * (this handles EC's tier-cover-down chain transparently).
-     */
-    private static boolean isAdapterUnlocked(MultiblockAdapter adapter,
-                                              ServerLevel level,
-                                              BlockPos pos,
-                                              ItemStack installedCard) {
-        var required = adapter.requiredAdapterId(level, pos);
-        if (required == null) {
-            return true;
+    record LaneEnv(ServerLevel level, BlockPos pos) {}
+
+    /** Live host operations for provider-local modules. No world or grid snapshot survives a call. */
+    final class DispatchAccess {
+        // Shared by all physical destinations, including a routed core.
+        int cursor;
+
+        PackagedPatternProviderBlockEntity host() { return packagedHost(); }
+        IActionSource source() { return getActionSource(); }
+        AllowedOutputFilter outputFilter() { return getOrBuildOutputFilter(); }
+        AdapterPersistentScope scope() { return adapterScope(); }
+        boolean blocking() { return isBlocking(); }
+
+        Set<AEKey> patternInputs() {
+            return ((PatternProviderLogicAccessor) PackagedPatternProviderLogic.this).ae2ltpp$getPatternInputs();
         }
-        return MultiblockAdapterItem.stackCovers(installedCard, required);
+
+        List<WirelessConnection> connections(ServerLevel level, long tick) {
+            return getValidConnections(level, tick);
+        }
+
+        @Nullable LaneEnv resolve(ServerLevel level, LaneCandidate candidate) {
+            return resolveLaneEnv(level, candidate);
+        }
+
+        void collect(List<GenericStack> outputs) { insertOutputsToReturnInv(outputs); }
+        void enqueue(List<GenericStack> outputs) { enqueuePendingOutputs(outputs); }
+
+        // Batch ownership must be recorded before any power, host or delivery callback.
+        void buffer(List<GenericStack> outputs) { pendingOutputs.enqueue(outputs); }
+        void adopt(List<Delivery> inputs) { pendingBatchInputs.adopt(inputs); }
+
+        long insert(ServerLevel level, Delivery port, Actionable mode) {
+            return insertBatchDelivery(level, port, mode);
+        }
     }
-
-    // ===== Helpers =====
-
-    private record LaneEnv(ServerLevel level, BlockPos pos) {}
-
-    private record PendingVirtualFlushEffect(VirtualCraftingAdapter adapter,
-                                             ServerLevel level,
-                                             BlockPos pos,
-                                             Object handle) {
-    }
-
 }

@@ -55,11 +55,18 @@ public final class BatchCostGameTests {
             level.setBlockAndUpdate(port.pos(), BuiltInRegistries.BLOCK.get(ResourceLocation.parse("mekanism:bounding_block")).defaultBlockState());
             ((TileEntityBoundingBlock) level.getBlockEntity(port.pos())).setMainLocation(main, false);
         }
-        var limiterField = PackagedPatternProviderLogic.class.getDeclaredField("inputBatchLimiter");
-        var failuresField = PackagedPatternProviderLogic.class.getDeclaredField("mekFailures");
-        limiterField.setAccessible(true); failuresField.setAccessible(true);
-        var limiter = (LaneRateLimiter) limiterField.get(logic);
-        var failures = (TickFailureSet<?>) failuresField.get(logic);
+        var lanesField = PackagedPatternProviderLogic.class.getDeclaredField("physicalLanes");
+        lanesField.setAccessible(true);
+        var lanes = lanesField.get(logic);
+        var controllersField = lanes.getClass().getDeclaredField("controllers");
+        var limiterField = lanes.getClass().getDeclaredField("inputBatchLimiter");
+        controllersField.setAccessible(true);
+        limiterField.setAccessible(true);
+        var controllers = controllersField.get(lanes);
+        var failuresField = controllers.getClass().getDeclaredField("failures");
+        failuresField.setAccessible(true);
+        var limiter = (LaneRateLimiter) limiterField.get(lanes);
+        var failures = (TickFailureSet<?>) failuresField.get(controllers);
         h.runAfterDelay(50, () -> {
             try {
                 h.assertTrue(provider.getMainNode().isActive(), "native provider has power");

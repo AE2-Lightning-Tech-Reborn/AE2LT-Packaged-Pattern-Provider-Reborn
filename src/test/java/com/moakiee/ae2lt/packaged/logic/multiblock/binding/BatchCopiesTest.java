@@ -71,6 +71,28 @@ class BatchCopiesTest {
     }
 
     @Test
+    void rejectedAcquisitionsDoNotResetOtherTicksOrEqualLaneBudgets() {
+        var limiter = new LaneRateLimiter(Integer.MAX_VALUE);
+        var north = new LaneKey.FaceLane(Direction.NORTH);
+        var south = new LaneKey.FaceLane(Direction.SOUTH);
+        assertFalse(limiter.tryAcquire(north, 0, 0));
+        assertTrue(limiter.tryAcquire(north, 0, Integer.MAX_VALUE - 1));
+        assertFalse(limiter.tryAcquire(north, 0, 2));
+        assertFalse(limiter.tryAcquire(north, 1, -1));
+        assertEquals(1, limiter.remaining(new LaneKey.FaceLane(Direction.NORTH), 0));
+        assertTrue(limiter.tryAcquire(north, 0));
+        assertFalse(limiter.hasCapacity(north, 0));
+        assertTrue(limiter.tryAcquire(south, 0, 7));
+        limiter.retainAll(java.util.List.of(south));
+        assertEquals(Integer.MAX_VALUE, limiter.remaining(north, 0));
+        assertEquals(Integer.MAX_VALUE - 7, limiter.remaining(south, 0));
+        assertTrue(limiter.tryAcquire(south, -1, Integer.MAX_VALUE));
+        assertFalse(limiter.hasCapacity(south, -1));
+        limiter.clear();
+        assertTrue(limiter.hasCapacity(south, -1));
+    }
+
+    @Test
     void overloadAndWrappedPatternsNeverEnterTheNewContract() {
         assertTrue(BatchCopies.eligible(pattern(IPatternDetails.class)));
         assertFalse(BatchCopies.eligible(pattern(OverloadedPatternDetails.class)));

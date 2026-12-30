@@ -35,7 +35,10 @@ final class ResourceHandlerStrategy extends HandlerStrategy<MEStorage, GenericSt
                 return isSupported(key) && amount > 0 ? (int) storage.extract(key, amount, mode, IActionSource.empty()) : 0;
             }
             @Override public boolean containsAnyFuzzy(Set<AEKey> keys) {
-                return snapshot.stream().anyMatch(stack -> keys.contains(stack.what()));
+                for (var stack : snapshot) {
+                    if (keys.contains(stack.what())) return true;
+                }
+                return false;
             }
         };
     }

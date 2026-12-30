@@ -29,19 +29,29 @@ public final class PendingBatchInputs {
         }
     }
 
-    private final List<Delivery> pending = new ArrayList<>();
+    private record Port(ResourceLocation dimension, BlockPos pos) {}
+
+    private List<Delivery> pending = new ArrayList<>();
+    private boolean delivering;
 
     /** Only independent, single-input ports are safe to probe together without a shadow inventory. */
     public static List<Delivery> prepare(DispatchPlan plan, InputBatchCraftingAdapter adapter) {
         if (plan == null || plan.onCommit() != null || plan.targets().isEmpty()) return List.of();
-        var result = new ArrayList<Delivery>();
-        var ports = new HashSet<List<Object>>();
+        int count = plan.targets().size();
+        var result = new ArrayList<Delivery>(count);
+        // A single port needs no index. Two ports need only one comparison.
+        var ports = count > 2 ? HashSet.<Port>newHashSet(count) : null;
         for (var target : plan.targets()) {
             if (target.stacks().size() != 1 || target.face() == null
                     || target.stacks().getFirst().amount() <= 0) return List.of();
             var dimension = target.level().dimension().location();
             // Different faces can expose the same tank/inventory, so deduplicate by block position.
-            if (!ports.add(List.of(dimension, target.pos()))) return List.of();
+            if (ports != null) {
+                if (!ports.add(new Port(dimension, target.pos().immutable()))) return List.of();
+            } else if (!result.isEmpty()) {
+                var first = result.getFirst();
+                if (first.dimension().equals(dimension) && first.pos().equals(target.pos())) return List.of();
+            }
             result.add(new Delivery(adapter.batchAdapterId(), dimension, target.pos(), target.face(),
                     BuiltInRegistries.BLOCK.getKey(target.level().getBlockState(target.pos()).getBlock()),
                     target.stacks().getFirst()));
@@ -74,7 +84,7 @@ public final class PendingBatchInputs {
             if (copies == 0) return 0;
             // limit / amount above bounds this product without exceptions or truncation.
             long offered = amount * copies;
-            long accepted = simulate.applyAsLong(delivery.withAmount(offered));
+            long accepted = simulate.applyAsLong(copies == 1 ? delivery : delivery.withAmount(offered));
             if (accepted < 0 || accepted > offered) {
                 throw new IllegalStateException("Invalid simulated batch receipt: " + accepted);
             }
@@ -91,7 +101,19 @@ public final class PendingBatchInputs {
 
     /** Update each accepted amount before visiting the next port; never discard an unvisited tail. */
     public void deliver(ToLongFunction<Delivery> sink) {
-        var iterator = pending.listIterator();
+        // A synchronous machine callback must not retry the in-flight input.
+        if (delivering || pending.isEmpty()) return;
+        delivering = true;
+        try {
+            deliverPending(sink);
+        } finally {
+            delivering = false;
+        }
+    }
+
+    private void deliverPending(ToLongFunction<Delivery> sink) {
+        var batch = pending;
+        var iterator = batch.listIterator();
         while (iterator.hasNext()) {
             var delivery = iterator.next();
             long amount = delivery.stack().amount();
@@ -110,6 +132,9 @@ public final class PendingBatchInputs {
                         delivery.pos(), delivery.stack().what(), amount, failure);
                 throw failure;
             }
+            // A callback can clear the provider or load another batch. Its new inputs
+            // have no relationship to this receipt, even if the deliveries compare equal.
+            if (batch != pending) return;
             if (accepted == amount) iterator.remove();
             else if (accepted > 0) iterator.set(delivery.withAmount(amount - accepted));
         }
@@ -145,5 +170,9 @@ public final class PendingBatchInputs {
 
     public List<Delivery> snapshot() { return List.copyOf(pending); }
     public boolean hasPending() { return !pending.isEmpty(); }
-    public void clear() { pending.clear(); }
+    public void clear() {
+        // Retire the in-flight iterator without invalidating its exception path.
+        if (delivering) pending = new ArrayList<>();
+        else pending.clear();
+    }
 }

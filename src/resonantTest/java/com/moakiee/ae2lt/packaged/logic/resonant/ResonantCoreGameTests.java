@@ -734,12 +734,15 @@ public final class ResonantCoreGameTests {
                 }
             };
             grid.getStorageService().addGlobalStorageProvider(mounts -> mounts.mount(storage, 0));
-            var power = com.moakiee.ae2lt.packaged.resource.MaidPowerKey.INSTANCE;
+            // Maid power is only registered with Touhou Little Maid installed.
+            // Exercise both NBT and the return inventory with a registered non-item key.
+            var secondary = net.neoforged.fml.ModList.get().isLoaded("touhou_little_maid")
+                    ? com.moakiee.ae2lt.packaged.resource.MaidPowerKey.INSTANCE : AEFluidKey.of(Fluids.WATER);
             var resource = com.moakiee.ae2lt.packaged.resource.PackagedResourceKey.of(id("ae2ltpp:test_resource"));
             var logic = logic(be);
             var tag = new CompoundTag(); logic.writeToNBT(tag, h.getLevel().registryAccess());
             var pending = new com.moakiee.ae2lt.packaged.logic.multiblock.binding.PendingOutputBuffer();
-            pending.enqueue(List.of(new GenericStack(power, 123), new GenericStack(resource, 456)));
+            pending.enqueue(List.of(new GenericStack(secondary, 123), new GenericStack(resource, 456)));
             tag.put("ae2ltpp_pending_outputs", pending.writeToNBT(h.getLevel().registryAccess()));
             var inputs = new com.moakiee.ae2lt.packaged.logic.multiblock.binding.PendingBatchInputs();
             inputs.adopt(List.of(new com.moakiee.ae2lt.packaged.logic.multiblock.binding.PendingBatchInputs.Delivery(
@@ -747,12 +750,13 @@ public final class ResonantCoreGameTests {
                     Direction.UP, id("minecraft:chest"), new GenericStack(resource, 7))));
             tag.put("ae2ltpp_batch_inputs", inputs.writeToNBT(h.getLevel().registryAccess()));
             logic.readFromNBT(tag, h.getLevel().registryAccess());
-            logic.getInternalReturnInv().setStack(0, new GenericStack(power, 11));
+            logic.getInternalReturnInv().setStack(0, new GenericStack(secondary, 11));
             h.getLevel().destroyBlock(be.getBlockPos(), true);
-            h.assertTrue(totals.getOrDefault(power, 0L) == 134, "pending and return inventory power flushed");
+            h.assertTrue(totals.getOrDefault(secondary, 0L) == 134, "pending and return inventory balances flushed");
             h.assertTrue(totals.getOrDefault(resource, 0L) == 463, "products and uninserted inputs flushed");
             logic.addDrops(new ArrayList<>());
-            h.assertTrue(totals.get(resource) == 463, "second drop query cannot duplicate a successful flush");
+            h.assertTrue(totals.get(resource) == 463 && totals.get(secondary) == 134,
+                    "second drop query cannot duplicate a successful flush");
             h.succeed();
         });
     }

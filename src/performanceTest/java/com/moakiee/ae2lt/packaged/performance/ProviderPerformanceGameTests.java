@@ -4,15 +4,18 @@ import java.util.ArrayList;
 import java.util.List;
 import appeng.api.config.Actionable;
 import appeng.api.stacks.AEItemKey;
+import appeng.api.stacks.GenericStack;
 import appeng.core.definitions.AEBlocks;
 import appeng.me.service.TickManagerService;
 import com.moakiee.ae2lt.packaged.blockentity.PackagedPatternProviderBlockEntity;
 import com.moakiee.ae2lt.packaged.logic.PackagedPatternProviderLogic;
+import com.moakiee.ae2lt.packaged.logic.multiblock.binding.PendingOutputBuffer;
 import com.moakiee.ae2lt.packaged.patternprovider.StablePatternProviderBlockEntity.ReturnMode;
 import com.moakiee.ae2lt.packaged.registry.PPBlocks;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.Items;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
@@ -56,9 +59,15 @@ public final class ProviderPerformanceGameTests {
                         new appeng.api.stacks.GenericStack(AEItemKey.of(Items.IRON_INGOT), 1))));
                 h.assertTrue(!(boolean) canDelay.invoke(logic), "accepted input remainder retries every tick");
                 inputs.clear();
-                var scheduleField = PackagedPatternProviderLogic.class.getDeclaredField("mekReturns");
+                var lanesField = PackagedPatternProviderLogic.class.getDeclaredField("physicalLanes");
+                lanesField.setAccessible(true);
+                var lanes = lanesField.get(logic);
+                var controllersField = lanes.getClass().getDeclaredField("controllers");
+                controllersField.setAccessible(true);
+                var controllers = controllersField.get(lanes);
+                var scheduleField = controllers.getClass().getDeclaredField("returns");
                 scheduleField.setAccessible(true);
-                var schedule = (com.moakiee.ae2lt.packaged.logic.multiblock.binding.AdaptiveReturnSchedule<Object>) scheduleField.get(logic);
+                var schedule = (com.moakiee.ae2lt.packaged.logic.multiblock.binding.AdaptiveReturnSchedule<Object>) scheduleField.get(controllers);
                 var key = new Object();
                 long tick = h.getLevel().getGameTime();
                 schedule.record(key, tick, true);
@@ -70,6 +79,58 @@ public final class ProviderPerformanceGameTests {
                 h.assertTrue(!(boolean) canDelay.invoke(logic), "new Mek input overrides backed-off polling");
                 schedule.clear();
                 h.succeed();
+            } catch (ReflectiveOperationException e) { throw new AssertionError(e); }
+        });
+    }
+
+    @GameTest(template = "core_test", timeoutTicks = 100)
+    public static void blockedFlushKeepsCueUntilFirstActualReceipt(GameTestHelper h) {
+        if (BASELINE) { h.succeed(); return; }
+        var pos = h.absolutePos(new BlockPos(3, 2, 3));
+        h.getLevel().setBlockAndUpdate(pos, PPBlocks.PACKAGED_PATTERN_PROVIDER.get().defaultBlockState());
+        h.getLevel().setBlockAndUpdate(pos.west(), AEBlocks.CREATIVE_ENERGY_CELL.block().defaultBlockState());
+        var provider = (PackagedPatternProviderBlockEntity) h.getLevel().getBlockEntity(pos);
+        provider.setReturnMode(ReturnMode.AUTO);
+        h.runAfterDelay(40, () -> {
+            try {
+                var logic = (PackagedPatternProviderLogic) provider.getLogic();
+                var outputsField = PackagedPatternProviderLogic.class.getDeclaredField("pendingOutputs");
+                var virtualField = PackagedPatternProviderLogic.class.getDeclaredField("virtualLanes");
+                virtualField.setAccessible(true);
+                var virtual = virtualField.get(logic);
+                var cueField = virtual.getClass().getDeclaredField("pendingFlushSoundId");
+                outputsField.setAccessible(true);
+                cueField.setAccessible(true);
+                var outputs = (PendingOutputBuffer) outputsField.get(logic);
+                var key = AEItemKey.of(Items.IRON_INGOT);
+                var cue = ResourceLocation.parse("minecraft:block.note_block.pling");
+                var inventory = logic.getInternalReturnInv();
+                for (int slot = 0; slot < inventory.size(); slot++) {
+                    inventory.setStack(slot, new GenericStack(AEItemKey.of(Items.DIRT), 1));
+                }
+                var iron = new GenericStack(key, 3);
+                var gold = new GenericStack(AEItemKey.of(Items.GOLD_INGOT), 7);
+                outputs.clear();
+                outputs.tickFlush(h.getLevel().getGameTime() - PendingOutputBuffer.FLUSH_INTERVAL_TICKS, stack -> 0);
+                outputs.enqueue(List.of(iron, gold));
+                cueField.set(virtual, cue);
+                logic.tickAutoReturn();
+                h.assertTrue(outputs.snapshot().equals(List.of(iron, gold)),
+                        "a rejected flush keeps its full balance");
+                h.assertTrue(cue.equals(cueField.get(virtual)), "rejected flush consumed the arrival cue");
+                inventory.setStack(0, null);
+                logic.tickAutoReturn();
+                h.assertTrue(inventory.getStack(0) == null, "retried before the flush deadline");
+                h.runAfterDelay(PendingOutputBuffer.FLUSH_INTERVAL_TICKS + 1, () -> {
+                    try {
+                        logic.tickAutoReturn();
+                        h.assertTrue(iron.equals(inventory.getStack(0))
+                                && outputs.snapshot().equals(List.of(gold)),
+                                "partial delivery must keep exactly seven");
+                        h.assertTrue(cueField.get(virtual) == null, "first real receipt did not consume the cue");
+                        h.succeed();
+                    } catch (ReflectiveOperationException e) { throw new AssertionError(e); }
+                });
             } catch (ReflectiveOperationException e) { throw new AssertionError(e); }
         });
     }

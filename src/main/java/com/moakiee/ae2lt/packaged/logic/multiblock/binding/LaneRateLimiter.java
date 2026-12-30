@@ -14,7 +14,10 @@ import java.util.Map;
  */
 public final class LaneRateLimiter {
 
-    private record Use(long gameTick, int count) {}
+    private static final class Use {
+        long gameTick;
+        int count;
+    }
 
     private final Map<LaneKey, Use> uses = new HashMap<>();
     private final int capacityPerTick;
@@ -41,10 +44,12 @@ public final class LaneRateLimiter {
     }
 
     public boolean tryAcquire(LaneKey lane, long gameTick, int copies) {
-        if (copies <= 0 || copies > remaining(lane, gameTick)) return false;
-        var use = uses.get(lane);
-        int previous = use == null || use.gameTick != gameTick ? 0 : use.count;
-        uses.put(lane, new Use(gameTick, previous + copies));
+        if (copies <= 0 || copies > capacityPerTick) return false;
+        var use = uses.computeIfAbsent(lane, ignored -> new Use());
+        int previous = use.gameTick == gameTick ? use.count : 0;
+        if (copies > capacityPerTick - previous) return false;
+        use.gameTick = gameTick;
+        use.count = previous + copies;
         return true;
     }
 

@@ -57,7 +57,7 @@ record MekRecipeBinding(MekmmMachineSpec spec, Map<PortGroup, List<RecipeHolder<
     /** Returns inputs in the recipe's port order, or rejects before any material is inserted. */
     @Nullable
     List<GenericStack> arrange(ServerLevel level, PortGroup mode, IPatternDetails pattern, KeyCounter[] inputs) {
-        var available = new ArrayList<List<GenericStack>>();
+        var available = new ArrayList<List<GenericStack>>(mode.inputs().size());
         for (var counter : inputs) {
             for (var entry : counter) {
                 if (entry.getLongValue() < 0) return null;
@@ -100,7 +100,7 @@ record MekRecipeBinding(MekmmMachineSpec spec, Map<PortGroup, List<RecipeHolder<
             List<List<GenericStack>> available) {
         if (available.size() != mode.inputs().size()) return null;
         String[] ingredients = ingredientMethods(mode);
-        var result = new ArrayList<GenericStack>();
+        var result = new ArrayList<GenericStack>(ingredients.length);
         if (assign(recipe, mode, pattern, ingredients, available, new boolean[available.size()], result, 0)) {
             return List.copyOf(result);
         }
@@ -111,7 +111,8 @@ record MekRecipeBinding(MekmmMachineSpec spec, Map<PortGroup, List<RecipeHolder<
             List<List<GenericStack>> available, boolean[] used, List<GenericStack> result, long copies) {
         int slot = result.size();
         if (slot == ingredients.length) {
-            Object[] stacks = result.stream().map(MekRecipeBinding::stack).toArray();
+            Object[] stacks = new Object[slot];
+            for (int i = 0; i < slot; i++) stacks[i] = stack(result.get(i));
             Object output = invoke(recipe, outputMethod(mode), stacks);
             return matchesOutputs(pattern, stacks(output), copies);
         }
@@ -182,9 +183,16 @@ record MekRecipeBinding(MekmmMachineSpec spec, Map<PortGroup, List<RecipeHolder<
             if (output.amount() <= 0L || output.amount() % copies != 0) return false;
             boolean idOnly = OverloadPatternSemantics.isIdOnlyOutput(pattern, i);
             // Divide instead of multiplying native output amounts, which may overflow for chemical batches.
-            boolean found = actual.stream().anyMatch(candidate -> candidate.amount() == output.amount() / copies && (idOnly
-                    ? output.what().dropSecondary().equals(candidate.what().dropSecondary())
-                    : output.what().equals(candidate.what())));
+            long perRecipe = output.amount() / copies;
+            boolean found = false;
+            for (var candidate : actual) {
+                if (candidate.amount() != perRecipe) continue;
+                if (idOnly ? output.what().dropSecondary().equals(candidate.what().dropSecondary())
+                        : output.what().equals(candidate.what())) {
+                    found = true;
+                    break;
+                }
+            }
             if (!found) return false;
         }
         return true;

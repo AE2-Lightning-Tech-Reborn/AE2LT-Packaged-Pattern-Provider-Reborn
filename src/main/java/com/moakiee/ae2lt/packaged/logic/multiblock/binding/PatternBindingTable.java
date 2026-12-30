@@ -1,6 +1,5 @@
 package com.moakiee.ae2lt.packaged.logic.multiblock.binding;
 
-import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.Map;
 
@@ -70,8 +69,8 @@ public final class PatternBindingTable {
         return bindings.size();
     }
 
-    /** Snapshot for debug; not part of the hot path. */
+    /** Independent debug snapshot keyed by the same pattern instances as the live table. */
     public Map<IPatternDetails, PatternBinding> snapshot() {
-        return new HashMap<>(bindings);
+        return new IdentityHashMap<>(bindings);
     }
 }

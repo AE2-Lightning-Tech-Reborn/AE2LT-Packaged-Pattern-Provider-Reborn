@@ -91,6 +91,54 @@ public class PendingBatchInputsTest {
     }
 
     @Test
+    void synchronousPortCallbackCannotRetryAnUnsettledDelivery() {
+        var queue = new PendingBatchInputs();
+        queue.adopt(List.of(delivery(10, 0), delivery(4, 1)));
+        var nestedOffers = new AtomicLong();
+        queue.deliver(d -> {
+            queue.deliver(nested -> { nestedOffers.addAndGet(nested.stack().amount()); return 0; });
+            return Math.min(4, d.stack().amount());
+        });
+        assertEquals(0, nestedOffers.get());
+        assertEquals(6, queue.snapshot().getFirst().stack().amount());
+        queue.deliver(d -> d.stack().amount());
+        assertFalse(queue.hasPending());
+    }
+
+    @Test
+    void clearingDuringDeliveryRetiresTheOldReceiptAndUnvisitedTail() {
+        for (long receipt : new long[]{0, 4, 10}) {
+            var queue = new PendingBatchInputs();
+            var first = delivery(10, 0);
+            var replacement = delivery(8, 1);
+            queue.adopt(List.of(first, delivery(5, 2)));
+            queue.deliver(d -> {
+                assertSame(first, d, "Retired tail cannot reach the next machine");
+                queue.clear();
+                queue.adopt(List.of(replacement));
+                return receipt;
+            });
+            assertEquals(List.of(replacement), queue.snapshot());
+            queue.deliver(d -> d.stack().amount());
+            assertFalse(queue.hasPending());
+        }
+    }
+
+    @Test
+    void replacementCannotMaskFailureOrLoseTheNewInput() {
+        var queue = new PendingBatchInputs();
+        var replacement = delivery(8, 1);
+        queue.adopt(List.of(delivery(10, 0)));
+        var error = new IllegalStateException("machine failure after replacement");
+        assertSame(error, assertThrows(IllegalStateException.class, () -> queue.deliver(d -> {
+            queue.clear();
+            queue.adopt(List.of(replacement));
+            throw error;
+        })));
+        assertEquals(List.of(replacement), queue.snapshot());
+    }
+
+    @Test
     void confirmedRejectionAndPartialAcceptanceRemainRetryable() {
         var queue = new PendingBatchInputs();
         queue.adopt(List.of(delivery(10, 0)));

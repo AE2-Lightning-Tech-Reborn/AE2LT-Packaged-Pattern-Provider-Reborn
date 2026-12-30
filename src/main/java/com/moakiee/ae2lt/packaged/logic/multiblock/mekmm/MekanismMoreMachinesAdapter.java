@@ -29,6 +29,7 @@ import appeng.api.stacks.KeyCounter;
 
 import com.moakiee.ae2lt.packaged.patternprovider.AllowedOutputFilter;
 import com.moakiee.ae2lt.packaged.item.AdapterIds;
+import com.moakiee.ae2lt.packaged.logic.multiblock.ControllerRouting;
 import com.moakiee.ae2lt.packaged.logic.multiblock.DispatchPlan;
 import com.moakiee.ae2lt.packaged.logic.multiblock.InsertionStrategy;
 import com.moakiee.ae2lt.packaged.logic.multiblock.InputBatchCraftingAdapter;
@@ -50,7 +51,7 @@ import com.moakiee.ae2lt.packaged.logic.multiblock.mekmm.MekmmMachineSpec.PortTy
  * user only needs one item in the provider regardless of which large machine
  * sits in front of it.
  */
-public final class MekanismMoreMachinesAdapter implements InputBatchCraftingAdapter {
+public final class MekanismMoreMachinesAdapter implements InputBatchCraftingAdapter, ControllerRouting {
 
     @Override
     public ResourceLocation batchAdapterId() { return AdapterIds.MEKMM; }
@@ -155,6 +156,12 @@ public final class MekanismMoreMachinesAdapter implements InputBatchCraftingAdap
         return true;
     }
 
+    @Override
+    public BlockPos controllerPosition(ServerLevel level, BlockPos port) {
+        return resolveMainPos(level, port);
+    }
+
+    @Override
     public Object dispatchMode(ServerLevel level, BlockPos pos) {
         var be = level.getBlockEntity(resolveMainPos(level, pos));
         var spec = be == null ? null : findSpec(level, be);
@@ -162,6 +169,7 @@ public final class MekanismMoreMachinesAdapter implements InputBatchCraftingAdap
     }
 
     /** Match AE2 blocking semantics against inputs exposed by the selected machine mode. */
+    @Override
     public boolean containsPatternInput(ServerLevel level, BlockPos pos, java.util.Set<AEKey> inputs) {
         pos = resolveMainPos(level, pos);
         var be = level.getBlockEntity(pos);
@@ -216,7 +224,7 @@ public final class MekanismMoreMachinesAdapter implements InputBatchCraftingAdap
         var arranged = binding.arrange(level, mode, pattern, inputs);
         if (arranged == null) return null;
         Direction facing = MekReflection.getFacing(be);
-        var targets = new ArrayList<TargetSlot>();
+        var targets = new ArrayList<TargetSlot>(mode.inputs().size());
         for (int i = 0; i < mode.inputs().size(); i++) {
             PortDef port = mode.inputs().get(i);
             BlockPos portPos = portPos(mainPos, facing, port.spec());
