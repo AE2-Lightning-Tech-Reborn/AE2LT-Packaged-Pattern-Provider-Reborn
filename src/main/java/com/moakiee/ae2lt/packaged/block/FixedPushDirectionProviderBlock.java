@@ -19,8 +19,6 @@ import appeng.block.crafting.PushDirection;
 import appeng.menu.locator.MenuLocators;
 import appeng.util.InteractionUtil;
 
-import com.moakiee.ae2lt.packaged.item.OverflowParcelItem;
-import com.moakiee.ae2lt.packaged.logic.PackagedPatternProviderLogic;
 import com.moakiee.ae2lt.packaged.patternprovider.StablePatternProviderBlockEntity;
 
 class FixedPushDirectionProviderBlock<T extends StablePatternProviderBlockEntity>
@@ -63,15 +61,6 @@ class FixedPushDirectionProviderBlock<T extends StablePatternProviderBlockEntity
             Player player,
             InteractionHand hand,
             BlockHitResult hit) {
-        if (heldItem.getItem() instanceof OverflowParcelItem && !OverflowParcelItem.contents(heldItem).isEmpty()) {
-            if (!level.isClientSide()) {
-                var blockEntity = getBlockEntity(level, pos);
-                if (blockEntity != null && blockEntity.getLogic() instanceof PackagedPatternProviderLogic logic) {
-                    OverflowParcelItem.extractIntoProvider(heldItem, logic);
-                }
-            }
-            return ItemInteractionResult.sidedSuccess(level.isClientSide());
-        }
         if (InteractionUtil.canWrenchRotate(heldItem)) {
             setSide(level, pos, hit.getDirection());
             return ItemInteractionResult.sidedSuccess(level.isClientSide());

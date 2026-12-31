@@ -140,8 +140,5 @@
   "ae2ltpp.terminal.single_upgrade.help": "原位升级每次只能下单 1 枚，目前为 %s 枚。请返回修改数量；如需批量制作，使用 JEI 的“制作备用核心”样板，将旧核心也作为输入。",
   "ae2ltpp.terminal.missing_core.help": "承载此样板的供应器需要安装 %2$s。请先装入旧核心；如需从网络提供旧核心，改用 JEI 的“制作备用核心”样板。",
   "ae2ltpp.terminal.destination": "目标供应器：%s · %s",
-  "ae2ltpp.gui.adapter_slot.help": "封包核心槽：可手动放入核心，也可通过终端下单自动安装。升级请在 JEI 选择“原位升级”，将样板放在此供应器。",
-  "item.ae2ltpp.overflow_parcel": "封包超限回收包裹",
-  "tooltip.ae2ltpp.overflow_parcel.hint": "对封包供应器、ME 设备、容器或空手右键即可取回。",
-  "tooltip.ae2ltpp.overflow_parcel.more": "……另有 %s 项"
+  "ae2ltpp.gui.adapter_slot.help": "封包核心槽：可手动放入核心，也可通过终端下单自动安装。升级请在 JEI 选择“原位升级”，将样板放在此供应器。"
 }

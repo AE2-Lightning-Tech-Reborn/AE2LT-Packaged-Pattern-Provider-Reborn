@@ -331,33 +331,19 @@ public class PackagedPatternProviderLogic extends StablePatternProviderLogic
     @Override
     public void addDrops(List<ItemStack> drops) {
         flushBeforeDrops();
+        super.addDrops(drops);
         var host = getProviderHost();
         var dropLevel = host.getLevel();
         var dropPos = host.getBlockPos().immutable();
         java.util.function.Consumer<GenericStack> deferredSettlement = remainder ->
                 settleDeferredRemovalRemainder(remainder, dropLevel, dropPos, drops);
-        var remaining = new java.util.ArrayList<GenericStack>();
-        var returnInv = getInternalReturnInv();
-        for (int slot = 0; slot < returnInv.size(); slot++) {
-            var stack = returnInv.getStack(slot);
-            if (stack != null && stack.amount() > 0) {
-                remaining.add(stack);
-                returnInv.setStack(slot, null);
-            }
+        for (var stack : pendingOutputs.drainForRemoval(deferredSettlement)) {
+            stack.what().addDrops(stack.amount(), drops, dropLevel, dropPos);
         }
-        remaining.addAll(pendingOutputs.drainForRemoval(deferredSettlement));
         for (var delivery : pendingBatchInputs.drainForRemoval(deferredSettlement)) {
-            remaining.add(delivery.stack());
+            delivery.stack().what().addDrops(delivery.stack().amount(), drops, dropLevel, dropPos);
         }
-        super.addDrops(drops);
-        RemovalDropSettlement.addBoundedDrops(remaining, drops);
         markOwnedResourcesDirty();
-    }
-
-    /** Adopts reclaimed overflow stacks into pending outputs and attempts an immediate network flush. */
-    public void recoverFromParcel(List<GenericStack> stacks) {
-        if (stacks == null || stacks.isEmpty()) return;
-        insertOutputsToReturnInv(stacks);
     }
 
     private void settleDeferredRemovalRemainder(
@@ -376,7 +362,7 @@ public class PackagedPatternProviderLogic extends StablePatternProviderLogic
         }
         if (left <= 0) return;
         var extraDrops = new java.util.ArrayList<ItemStack>();
-        RemovalDropSettlement.addBoundedDrops(List.of(new GenericStack(remainder.what(), left)), extraDrops);
+        remainder.what().addDrops(left, extraDrops, dropLevel, dropPos);
         if (extraDrops.isEmpty()) return;
         if (dropLevel != null && !dropLevel.isClientSide()) {
             appeng.util.Platform.spawnDrops(dropLevel, dropPos, extraDrops);

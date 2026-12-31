@@ -466,10 +466,8 @@ public final class BatchProviderGameTests {
                         return accepted;
                     });
                     var drops = worldDrops(level, pos);
-                    long droppedIron = count(drops, Items.IRON_INGOT)
-                            + com.moakiee.ae2lt.packaged.item.OverflowParcelItem.storedItemAmount(drops, Items.IRON_INGOT);
-                    long droppedGold = count(drops, Items.GOLD_INGOT)
-                            + com.moakiee.ae2lt.packaged.item.OverflowParcelItem.storedItemAmount(drops, Items.GOLD_INGOT);
+                    long droppedIron = count(drops, Items.IRON_INGOT);
+                    long droppedGold = count(drops, Items.GOLD_INGOT);
                     helper.assertTrue(visited[0] == 1, "unvisited port must not run after removal");
                     helper.assertTrue(droppedIron == 9 - accepted,
                             "expected " + (9 - accepted) + " dropped iron for receipt " + accepted + ", got " + droppedIron);
@@ -491,10 +489,8 @@ public final class BatchProviderGameTests {
                     return 4;
                 });
                 var outDrops = worldDrops(level, outputPos);
-                long outIron = count(outDrops, Items.IRON_INGOT)
-                        + com.moakiee.ae2lt.packaged.item.OverflowParcelItem.storedItemAmount(outDrops, Items.IRON_INGOT);
-                long outGold = count(outDrops, Items.GOLD_INGOT)
-                        + com.moakiee.ae2lt.packaged.item.OverflowParcelItem.storedItemAmount(outDrops, Items.GOLD_INGOT);
+                long outIron = count(outDrops, Items.IRON_INGOT);
+                long outGold = count(outDrops, Items.GOLD_INGOT);
                 helper.assertTrue(outIron == 5 && outGold == 5 && !pendingOut.hasPending(),
                         "output removal mismatch: iron=" + outIron + " gold=" + outGold);
                 helper.succeed();
@@ -503,11 +499,15 @@ public final class BatchProviderGameTests {
     }
 
     @GameTest(template = "mek_routing_test", timeoutTicks = 140)
-    public static void largeRemovalConserves100kAcrossStorageStatesAndReclaimsOnce(GameTestHelper helper) {
+    public static void removalFlushesPendingOutputsIntoAvailableNetworkStorage(GameTestHelper helper) {
         var level = helper.getLevel();
         var pos = helper.absolutePos(new BlockPos(2, 2, 2));
+        var drivePos = pos.north();
         level.setBlockAndUpdate(pos, PPBlocks.PACKAGED_PATTERN_PROVIDER.get().defaultBlockState());
         level.setBlockAndUpdate(pos.west(), AEBlocks.CREATIVE_ENERGY_CELL.block().defaultBlockState());
+        level.setBlockAndUpdate(drivePos, AEBlocks.DRIVE.block().defaultBlockState());
+        var drive = (appeng.blockentity.storage.DriveBlockEntity) level.getBlockEntity(drivePos);
+        drive.getInternalInventory().setItemDirect(0, appeng.core.definitions.AEItems.ITEM_CELL_256K.stack());
         var be = (PackagedPatternProviderBlockEntity) level.getBlockEntity(pos);
         var logic = (PackagedPatternProviderLogic) be.getLogic();
         helper.runAfterDelay(45, () -> {
@@ -515,74 +515,15 @@ public final class BatchProviderGameTests {
                 var outputField = PackagedPatternProviderLogic.class.getDeclaredField("pendingOutputs");
                 outputField.setAccessible(true);
                 var pending = (com.moakiee.ae2lt.packaged.logic.multiblock.binding.PendingOutputBuffer) outputField.get(logic);
-
-                // 1) No storage: 100,000 iron conserved across bounded loose stacks + parcel.
                 pending.enqueue(List.of(stack(Items.IRON_INGOT, 100_000)));
                 var drops = new ArrayList<ItemStack>();
                 logic.addDrops(drops);
+                long netIron = logic.getGrid().getStorageService().getInventory()
+                        .getAvailableStacks().get(AEItemKey.of(Items.IRON_INGOT));
                 long loose = count(drops, Items.IRON_INGOT);
-                long stored = com.moakiee.ae2lt.packaged.item.OverflowParcelItem.storedItemAmount(drops, Items.IRON_INGOT);
-                helper.assertTrue(loose + stored == 100_000 && stored > 0 && drops.size() <= RemovalDropSettlement.MAX_LOOSE_STACKS + 2,
-                        "no-storage conservation failed: loose=" + loose + " stored=" + stored + " stacks=" + drops.size());
-
-                // Reclaim parcel into provider and verify double-reclaim yields 0.
-                var parcel = drops.stream().filter(s -> s.getItem() instanceof com.moakiee.ae2lt.packaged.item.OverflowParcelItem)
-                        .findFirst().orElseThrow();
-                helper.assertTrue(com.moakiee.ae2lt.packaged.item.OverflowParcelItem.extractIntoProvider(parcel, logic),
-                        "parcel should transfer into provider");
-                helper.assertTrue(parcel.isEmpty(), "parcel must be consumed after transfer");
-                helper.assertTrue(!com.moakiee.ae2lt.packaged.item.OverflowParcelItem.extractIntoProvider(parcel, logic),
-                        "consumed parcel must never reclaim twice");
-                long recoveredInPending = pending.snapshot().stream()
-                        .filter(s -> s.what().equals(AEItemKey.of(Items.IRON_INGOT)))
-                        .mapToLong(GenericStack::amount).sum();
-                long recoveredInReturnInv = 0;
-                var returnInv = logic.getInternalReturnInv();
-                for (int slot = 0; slot < returnInv.size(); slot++) {
-                    var s = returnInv.getStack(slot);
-                    if (s != null && s.what().equals(AEItemKey.of(Items.IRON_INGOT))) {
-                        recoveredInReturnInv += s.amount();
-                    }
-                }
-                long recoveredTotal = recoveredInPending + recoveredInReturnInv;
-                helper.assertTrue(recoveredTotal == stored,
-                        "provider should hold exact reclaimed amount " + stored
-                                + ", got pending=" + recoveredInPending + " returnInv=" + recoveredInReturnInv);
-                logic.clearContent();
-
-                // 2) Full storage: place ME Drive + Creative/256k storage cell so network takes all 100,000.
-                var drivePos = pos.north();
-                level.setBlockAndUpdate(drivePos, AEBlocks.DRIVE.block().defaultBlockState());
-                var drive = (appeng.blockentity.storage.DriveBlockEntity) level.getBlockEntity(drivePos);
-                drive.getInternalInventory().setItemDirect(0, appeng.core.definitions.AEItems.ITEM_CELL_256K.stack());
-                helper.runAfterDelay(5, () -> {
-                    pending.enqueue(List.of(stack(Items.IRON_INGOT, 100_000)));
-                    var fullDrops = new ArrayList<ItemStack>();
-                    logic.addDrops(fullDrops);
-                    long netIron = logic.getGrid().getStorageService().getInventory()
-                            .getAvailableStacks().get(AEItemKey.of(Items.IRON_INGOT));
-                    long fullLoose = count(fullDrops, Items.IRON_INGOT);
-                    long fullStored = com.moakiee.ae2lt.packaged.item.OverflowParcelItem.storedItemAmount(fullDrops, Items.IRON_INGOT);
-                    helper.assertTrue(netIron == 100_000 && fullLoose == 0 && fullStored == 0,
-                            "full-storage failed: net=" + netIron + " loose=" + fullLoose + " stored=" + fullStored);
-
-                    // 3) Partial storage: fill remaining space in a 1k cell so only part enters network.
-                    drive.getInternalInventory().setItemDirect(0, appeng.core.definitions.AEItems.ITEM_CELL_1K.stack());
-                    helper.runAfterDelay(5, () -> {
-                        pending.enqueue(List.of(stack(Items.IRON_INGOT, 100_000)));
-                        var partDrops = new ArrayList<ItemStack>();
-                        logic.addDrops(partDrops);
-                        long partNet = logic.getGrid().getStorageService().getInventory()
-                                .getAvailableStacks().get(AEItemKey.of(Items.IRON_INGOT));
-                        long partLoose = count(partDrops, Items.IRON_INGOT);
-                        long partStored = com.moakiee.ae2lt.packaged.item.OverflowParcelItem.storedItemAmount(partDrops, Items.IRON_INGOT);
-                        helper.assertTrue(partNet > 0 && partNet < 100_000 && partNet + partLoose + partStored == 100_000,
-                                "partial-storage failed: net=" + partNet + " loose=" + partLoose + " stored=" + partStored);
-                        helper.assertTrue(partDrops.size() <= RemovalDropSettlement.MAX_LOOSE_STACKS + 2,
-                                "partial-storage drops must remain bounded: " + partDrops.size());
-                        helper.succeed();
-                    });
-                });
+                helper.assertTrue(netIron == 100_000 && loose == 0 && !pending.hasPending(),
+                        "removal flush failed: net=" + netIron + " loose=" + loose);
+                helper.succeed();
             } catch (ReflectiveOperationException e) { throw new RuntimeException(e); }
         });
     }
