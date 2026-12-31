@@ -15,13 +15,11 @@ import appeng.api.networking.IGrid;
 import appeng.api.stacks.KeyCounter;
 
 import com.moakiee.ae2lt.packaged.logic.PackagedPatternProviderLogic.DispatchAccess;
-import com.moakiee.ae2lt.packaged.logic.PackagedPatternProviderLogic.LaneEnv;
+import com.moakiee.ae2lt.packaged.logic.ProviderLanes.LaneEnv;
 import com.moakiee.ae2lt.packaged.logic.multiblock.ControllerRouting;
 import com.moakiee.ae2lt.packaged.logic.multiblock.DispatchExecutor;
 import com.moakiee.ae2lt.packaged.logic.multiblock.InputBatchCraftingAdapter;
 import com.moakiee.ae2lt.packaged.logic.multiblock.MultiblockAdapter;
-import com.moakiee.ae2lt.packaged.logic.multiblock.MultiblockAdapterRegistry;
-import com.moakiee.ae2lt.packaged.logic.multiblock.NeighborMainBlockIndex;
 import com.moakiee.ae2lt.packaged.logic.multiblock.VirtualCraftingAdapter;
 import com.moakiee.ae2lt.packaged.logic.multiblock.binding.BatchCopies;
 import com.moakiee.ae2lt.packaged.logic.multiblock.binding.BindingMode;
@@ -34,7 +32,6 @@ import com.moakiee.ae2lt.packaged.logic.multiblock.binding.PendingBatchInputs.De
 import com.moakiee.ae2lt.packaged.logic.multiblock.binding.PendingBatchInputs;
 import com.moakiee.ae2lt.packaged.patternprovider.AllowedOutputFilter;
 import com.moakiee.ae2lt.packaged.patternprovider.PatternProviderPowerCost;
-import com.moakiee.ae2lt.packaged.patternprovider.StablePatternProviderBlockEntity.ProviderMode;
 import com.moakiee.ae2lt.packaged.patternprovider.StablePatternProviderBlockEntity.ReturnMode;
 
 /**
@@ -44,14 +41,14 @@ import com.moakiee.ae2lt.packaged.patternprovider.StablePatternProviderBlockEnti
  */
 final class PhysicalLaneDispatch {
     private final DispatchAccess access;
-    private final NeighborMainBlockIndex neighbors;
+    private final ProviderLanes lanes;
     private final ControllerDispatch controllers;
     private final LaneCooldownTable cooldown = new LaneCooldownTable();
     private final LaneRateLimiter inputBatchLimiter = new LaneRateLimiter(BatchCopies.MAX_PER_LANE);
 
-    PhysicalLaneDispatch(DispatchAccess access, NeighborMainBlockIndex neighbors) {
+    PhysicalLaneDispatch(DispatchAccess access, ProviderLanes lanes) {
         this.access = access;
-        this.neighbors = neighbors;
+        this.lanes = lanes;
         controllers = new ControllerDispatch(access);
     }
 
@@ -247,24 +244,13 @@ final class PhysicalLaneDispatch {
         }
         long generation = controllers.generation();
         var seen = new HashSet<ControllerDispatch.Target>();
-        if (access.host().getProviderMode() == ProviderMode.NORMAL) {
-            for (var face : neighbors.adapterFaces(level)) {
-                var adapter = neighbors.getAdapter(face);
-                if (adapter == null || adapter instanceof VirtualCraftingAdapter) continue;
-                poll(adapter, level, access.host().getBlockPos().relative(face), filter, tick, seen);
-                if (generation != controllers.generation()) return;
+        lanes.visitMachines(level, tick, (adapter, world, pos, lane) -> {
+            if (!(adapter instanceof VirtualCraftingAdapter)) {
+                poll(adapter, world, pos, filter, tick, seen);
             }
-        } else {
-            for (var conn : access.connections(level, tick)) {
-                var dest = level.getServer().getLevel(conn.dimension());
-                if (dest == null || !dest.isLoaded(conn.pos())) continue;
-                var adapter = MultiblockAdapterRegistry.find(dest, conn.pos(), dest.getBlockEntity(conn.pos()));
-                if (adapter == null || adapter instanceof VirtualCraftingAdapter) continue;
-                poll(adapter, dest, conn.pos(), filter, tick, seen);
-                if (generation != controllers.generation()) return;
-            }
-        }
-        controllers.retainAll(seen);
+            return generation == controllers.generation();
+        });
+        if (generation == controllers.generation()) controllers.retainAll(seen);
     }
 
     private void poll(MultiblockAdapter adapter, ServerLevel level, BlockPos pos,

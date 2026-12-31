@@ -13,7 +13,7 @@ import net.minecraft.server.level.ServerLevel;
 import appeng.api.crafting.IPatternDetails;
 
 import com.moakiee.ae2lt.packaged.logic.PackagedPatternProviderLogic.DispatchAccess;
-import com.moakiee.ae2lt.packaged.logic.PackagedPatternProviderLogic.LaneEnv;
+import com.moakiee.ae2lt.packaged.logic.ProviderLanes.LaneEnv;
 import com.moakiee.ae2lt.packaged.logic.multiblock.ControllerRouting;
 import com.moakiee.ae2lt.packaged.logic.multiblock.binding.AdaptiveReturnSchedule;
 import com.moakiee.ae2lt.packaged.logic.multiblock.binding.TickFailureSet;

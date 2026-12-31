@@ -1,0 +1,22 @@
+{
+  "neoforge:conditions": [
+    {
+      "type": "neoforge:mod_loaded",
+      "modid": "anvilcraft"
+    }
+  ],
+  "type": "ae2ltpp:royal_smithing",
+  "template": {
+    "item": "anvilcraft:royal_steel_upgrade_smithing_template"
+  },
+  "base": {
+    "item": "ae2ltpp:basic_packaged_core"
+  },
+  "addition": {
+    "item": "anvilcraft:royal_steel_block"
+  },
+  "result": {
+    "id": "ae2ltpp:anvilcraft_workstation_packaged_core",
+    "count": 1
+  }
+}

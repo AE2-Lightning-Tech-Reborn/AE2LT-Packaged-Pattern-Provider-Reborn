@@ -1,15 +1,19 @@
 package com.moakiee.ae2lt.packaged.logic.multiblock.botania;
 
+import appeng.api.stacks.AEItemKey;
+import appeng.api.stacks.GenericStack;
 import com.moakiee.ae2lt.packaged.logic.multiblock.CompatibilityDiagnostics;
 import com.moakiee.ae2lt.packaged.logic.multiblock.ReflectionSupport;
-import com.mojang.logging.LogUtils;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
-import java.util.Optional;
-import java.util.function.IntFunction;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.Container;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.crafting.Ingredient;
 import net.minecraft.world.item.crafting.Recipe;
 import net.minecraft.world.item.crafting.RecipeHolder;
 import net.minecraft.world.item.crafting.RecipeInput;
@@ -18,687 +22,299 @@ import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.neoforged.fml.ModList;
 import org.jetbrains.annotations.Nullable;
-import org.slf4j.Logger;
 
-/**
- * Lazy-resolved reflection handles into Botania (1.21.1 SNAPSHOT).
- *
- * <p>Botania is not a compile dependency for this project &mdash; the
- * SNAPSHOT JAR is loaded at runtime via {@code runtimeOnly files(...)},
- * and the maintainer explicitly states 1.21.1 is unsupported for bug
- * reports. Every access here is therefore null-safe and reflective, so
- * a missing class / renamed field merely degrades the adapter to "mod
- * not present" rather than crashing the host.
- */
+/** Both distributions use mod id botania. Resolve each machine independently on first use. */
 public final class BotaniaReflection {
-
     public static final String MOD_ID = "botania";
-    private static final Logger LOG = LogUtils.getLogger();
 
-    // ===== Class names (kept here for one-place updates if Botania renames) =====
+    private BotaniaReflection() {}
 
-    private static final String CLS_MANA_POOL_BE =
-            "vazkii.botania.common.block.block_entity.mana.ManaPoolBlockEntity";
-    private static final String CLS_PETAL_APOTHECARY_BE =
-            "vazkii.botania.common.block.block_entity.PetalApothecaryBlockEntity";
-    private static final String CLS_ALFHEIM_PORTAL_BE =
-            "vazkii.botania.common.block.block_entity.AlfheimPortalBlockEntity";
-    private static final String CLS_RUNIC_ALTAR_BE =
-            "vazkii.botania.common.block.block_entity.RunicAltarBlockEntity";
-    private static final String CLS_TERRA_PLATE_BE =
-            "vazkii.botania.common.block.block_entity.TerrestrialAgglomerationPlateBlockEntity";
+    private record Api(String root, Class<?> types, boolean revived) {
+        Class<?> type(String path) throws ClassNotFoundException {
+            return Class.forName(root + path);
+        }
 
-    private static final String CLS_SIMPLE_INVENTORY_BE =
-            "vazkii.botania.common.block.block_entity.SimpleInventoryBlockEntity";
+        Class<?> machine(String name) throws ClassNotFoundException {
+            return type("common.block.block_entity." + name + "BlockEntity");
+        }
 
-    private static final String CLS_MANA_RECEIVER = "vazkii.botania.api.mana.ManaReceiver";
-
-    private static final String CLS_PETAL_APOTHECARY_IFACE = "vazkii.botania.api.block.PetalApothecary";
-    private static final String CLS_PETAL_APOTHECARY_STATE = "vazkii.botania.api.block.PetalApothecary$State";
-    private static final String CLS_ALFHEIM_PORTAL_STATE = "vazkii.botania.api.state.enums.AlfheimPortalState";
-    private static final String CLS_TERRA_PLATE_STATE = "vazkii.botania.api.state.enums.TerraPlateState";
-
-    private static final String CLS_MANA_INFUSION_RECIPE = "vazkii.botania.api.recipe.ManaInfusionRecipe";
-    private static final String CLS_ELVEN_TRADE_RECIPE = "vazkii.botania.api.recipe.ElvenTradeRecipe";
-    private static final String CLS_PETAL_APOTHECARY_RECIPE = "vazkii.botania.api.recipe.PetalApothecaryRecipe";
-    private static final String CLS_RUNIC_ALTAR_RECIPE = "vazkii.botania.api.recipe.RunicAltarRecipe";
-    private static final String CLS_TERRA_PLATE_RECIPE = "vazkii.botania.api.recipe.TerrestrialAgglomerationRecipe";
-
-    private static final String CLS_PROCESSING_RECIPE_INPUT = "vazkii.botania.api.recipe.ProcessingRecipeInput";
-    private static final String CLS_STATE_INGREDIENT = "vazkii.botania.api.recipe.StateIngredient";
-    private static final String CLS_RECIPE_WITH_REAGENT = "vazkii.botania.api.recipe.RecipeWithReagent";
-    private static final String CLS_RECIPE_WITH_CATALYSTS = "vazkii.botania.api.recipe.RecipeWithCatalysts";
-
-    private static final String CLS_BOTANIA_RECIPE_TYPES = "vazkii.botania.common.crafting.BotaniaRecipeTypes";
-
-    private static final String CLS_STACKS_PROCESSING_INPUT =
-            "vazkii.botania.common.crafting.recipe.StacksProcessingRecipeInput";
-
-    // ===== Lazy holders =====
-
-    private static volatile boolean attempted;
-    private static volatile boolean available;
-
-    // Class handles
-    @Nullable private static Class<?> manaPoolBeClass;
-    @Nullable private static Class<?> petalApothecaryBeClass;
-    @Nullable private static Class<?> alfheimPortalBeClass;
-    @Nullable private static Class<?> runicAltarBeClass;
-    @Nullable private static Class<?> terraPlateBeClass;
-    @Nullable private static Class<?> simpleInventoryBeClass;
-    @Nullable private static Class<?> manaReceiverClass;
-    @Nullable private static Class<?> petalApothecaryIfaceClass;
-    @Nullable private static Class<?> petalApothecaryStateClass;
-    @Nullable private static Class<?> alfheimPortalStateClass;
-    @Nullable private static Class<?> terraPlateStateClass;
-
-    @Nullable private static Class<?> manaInfusionRecipeClass;
-    @Nullable private static Class<?> elvenTradeRecipeClass;
-    @Nullable private static Class<?> petalApothecaryRecipeClass;
-    @Nullable private static Class<?> runicAltarRecipeClass;
-    @Nullable private static Class<?> terraPlateRecipeClass;
-
-    @Nullable private static Class<?> processingRecipeInputClass;
-    @Nullable private static Class<?> stateIngredientClass;
-    @Nullable private static Class<?> recipeWithReagentClass;
-    @Nullable private static Class<?> recipeWithCatalystsClass;
-
-    // Method handles
-    @Nullable private static Method getCurrentMana;          // ManaReceiver
-    @Nullable private static Method receiveMana;             // ManaReceiver
-    @Nullable private static Method getMaxMana;              // ManaPool only
-    @Nullable private static Method poolGetMatchingRecipe;   // ManaPoolBlockEntity
-    @Nullable private static Method poolCraftingEffect;      // ManaPoolBlockEntity
-    @Nullable private static Method apothecaryGetFluid;
-    @Nullable private static Method apothecarySetFluid;
-    @Nullable private static Method simpleBeGetItemHandler;  // SimpleInventoryBlockEntity
-    @Nullable private static Method simpleBeGetRecipeInput;  // SimpleInventoryBlockEntity
-    @Nullable private static Method stateIngredientTest;     // StateIngredient.test(BlockState)
-    @Nullable private static Method reagentGetReagent;       // RecipeWithReagent.getReagent()
-    @Nullable private static Method catalystsGetCatalysts;   // RecipeWithCatalysts.getCatalysts()
-
-    // Field handles
-    @Nullable private static Field portalTicksOpen;          // AlfheimPortalBlockEntity.ticksOpen
-    @Nullable private static Field altarCurrentRecipe;       // RunicAltarBlockEntity.currentRecipe
-    @Nullable private static Field altarMana;                // RunicAltarBlockEntity.mana
-    @Nullable private static Field altarManaToGet;           // RunicAltarBlockEntity.manaToGet
-    @Nullable private static Field terraMana;                // TerrestrialAgglomerationPlateBlockEntity.mana
-    @Nullable private static Field terraManaToGet;           // TerrestrialAgglomerationPlateBlockEntity.manaToGet
-    @Nullable private static Field terraCurrentProgress;     // TerrestrialAgglomerationPlateBlockEntity.currentProgress
-
-    @Nullable private static Constructor<?> stacksProcessingInputCtor;
-
-    // RecipeType statics from BotaniaRecipeTypes
-    @Nullable private static RecipeType<?> manaInfusionType;
-    @Nullable private static RecipeType<?> elvenTradeType;
-    @Nullable private static RecipeType<?> petalType;
-    @Nullable private static RecipeType<?> runeType;
-    @Nullable private static RecipeType<?> terraPlateType;
-
-    // State enum values (cached for fast equals)
-    @Nullable private static Object stateEmpty;
-    @Nullable private static Object stateWater;
-    @Nullable private static Object stateLava;
-    @Nullable private static Object portalStateOff;
-    @Nullable private static Object portalStateOnX;
-    @Nullable private static Object portalStateOnZ;
-
-    private BotaniaReflection() {
+        RecipeType<?> recipe(String... names) throws ReflectiveOperationException {
+            return (RecipeType<?>) BotaniaRecipeTypeFields.staticFieldValue(types, names);
+        }
     }
 
-    /**
-     * Returns true when Botania is loaded AND all hot-path reflection
-     * handles resolved successfully on the first attempt. Adapters should
-     * short-circuit when this is false instead of throwing.
-     */
-    public static boolean isAvailable() {
-        if (!attempted) {
-            attempt();
-        }
-        return available;
+    private interface Lookup<T> {
+        T get() throws ReflectiveOperationException;
     }
 
-    public static boolean isModLoaded() {
-        return ModList.get().isLoaded(MOD_ID);
-    }
-
-    private static synchronized void attempt() {
-        if (attempted) {
-            return;
-        }
-        attempted = true;
-        if (!isModLoaded()) {
-            return;
-        }
+    @Nullable
+    private static <T> T resolve(String operation, Lookup<T> lookup) {
         try {
-            manaPoolBeClass = Class.forName(CLS_MANA_POOL_BE);
-            petalApothecaryBeClass = Class.forName(CLS_PETAL_APOTHECARY_BE);
-            alfheimPortalBeClass = Class.forName(CLS_ALFHEIM_PORTAL_BE);
-            runicAltarBeClass = Class.forName(CLS_RUNIC_ALTAR_BE);
-            terraPlateBeClass = Class.forName(CLS_TERRA_PLATE_BE);
-            simpleInventoryBeClass = Class.forName(CLS_SIMPLE_INVENTORY_BE);
-            manaReceiverClass = Class.forName(CLS_MANA_RECEIVER);
-            petalApothecaryIfaceClass = Class.forName(CLS_PETAL_APOTHECARY_IFACE);
-            petalApothecaryStateClass = Class.forName(CLS_PETAL_APOTHECARY_STATE);
-            alfheimPortalStateClass = Class.forName(CLS_ALFHEIM_PORTAL_STATE);
-            terraPlateStateClass = Class.forName(CLS_TERRA_PLATE_STATE);
-
-            manaInfusionRecipeClass = Class.forName(CLS_MANA_INFUSION_RECIPE);
-            elvenTradeRecipeClass = Class.forName(CLS_ELVEN_TRADE_RECIPE);
-            petalApothecaryRecipeClass = Class.forName(CLS_PETAL_APOTHECARY_RECIPE);
-            runicAltarRecipeClass = Class.forName(CLS_RUNIC_ALTAR_RECIPE);
-            terraPlateRecipeClass = Class.forName(CLS_TERRA_PLATE_RECIPE);
-
-            processingRecipeInputClass = Class.forName(CLS_PROCESSING_RECIPE_INPUT);
-            stateIngredientClass = Class.forName(CLS_STATE_INGREDIENT);
-            recipeWithReagentClass = Class.forName(CLS_RECIPE_WITH_REAGENT);
-            recipeWithCatalystsClass = Class.forName(CLS_RECIPE_WITH_CATALYSTS);
-
-            getCurrentMana = manaReceiverClass.getMethod("getCurrentMana");
-            receiveMana = manaReceiverClass.getMethod("receiveMana", int.class);
-            getMaxMana = manaPoolBeClass.getMethod("getMaxMana");
-
-            poolGetMatchingRecipe = manaPoolBeClass.getMethod("getMatchingRecipe",
-                    ItemStack.class, BlockState.class);
-            poolCraftingEffect = manaPoolBeClass.getMethod("craftingEffect", boolean.class);
-
-            apothecaryGetFluid = petalApothecaryIfaceClass.getMethod("getFluid");
-            apothecarySetFluid = petalApothecaryIfaceClass.getMethod("setFluid", petalApothecaryStateClass);
-
-            simpleBeGetItemHandler = simpleInventoryBeClass.getMethod("getItemHandler");
-            simpleBeGetRecipeInput = simpleInventoryBeClass.getMethod("getRecipeInput");
-
-            stateIngredientTest = stateIngredientClass.getMethod("test", BlockState.class);
-            reagentGetReagent = recipeWithReagentClass.getMethod("getReagent");
-            catalystsGetCatalysts = recipeWithCatalystsClass.getMethod("getCatalysts");
-
-            portalTicksOpen = field(alfheimPortalBeClass, "ticksOpen");
-            altarCurrentRecipe = field(runicAltarBeClass, "currentRecipe");
-            altarMana = field(runicAltarBeClass, "mana");
-            altarManaToGet = field(runicAltarBeClass, "manaToGet");
-            terraMana = field(terraPlateBeClass, "mana");
-            terraManaToGet = field(terraPlateBeClass, "manaToGet");
-            terraCurrentProgress = field(terraPlateBeClass, "currentProgress");
-
-            stateEmpty = enumValue(petalApothecaryStateClass, "EMPTY");
-            stateWater = enumValue(petalApothecaryStateClass, "WATER");
-            stateLava = enumValue(petalApothecaryStateClass, "LAVA");
-            portalStateOff = enumValue(alfheimPortalStateClass, "OFF");
-            portalStateOnX = enumValue(alfheimPortalStateClass, "ON_X");
-            portalStateOnZ = enumValue(alfheimPortalStateClass, "ON_Z");
-
-            stacksProcessingInputCtor = Class.forName(CLS_STACKS_PROCESSING_INPUT)
-                    .getConstructor(ItemStack[].class);
-
-            var typeHolder = Class.forName(CLS_BOTANIA_RECIPE_TYPES);
-            manaInfusionType = recipeType(typeHolder, "MANA_INFUSION_TYPE");
-            elvenTradeType = recipeType(typeHolder, "ELVEN_TRADE_TYPE");
-            petalType = recipeType(typeHolder, "PETAL_APOTHECARY_TYPE", "PETAL_TYPE");
-            runeType = recipeType(typeHolder, "RUNIC_ALTAR_TYPE", "RUNE_TYPE");
-            terraPlateType = recipeType(typeHolder, "TERRA_PLATE_TYPE");
-
-            available = true;
+            return lookup.get();
         } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
-            CompatibilityDiagnostics.failure(BotaniaReflection.class, "attempt", e);
-            available = false;
-            LOG.warn("Botania reflection initialization failed; all Botania adapters are disabled", e);
-        }
-    }
-
-    private static RecipeType<?> recipeType(Class<?> owner, String... fieldNames)
-            throws ReflectiveOperationException {
-        return (RecipeType<?>) BotaniaRecipeTypeFields.staticFieldValue(owner, fieldNames);
-    }
-
-    @Nullable
-    private static Field field(@Nullable Class<?> owner, String name) throws ReflectiveOperationException {
-        if (owner == null) {
+            CompatibilityDiagnostics.failure(BotaniaReflection.class, operation, e);
             return null;
         }
-        var f = owner.getDeclaredField(name);
-        f.setAccessible(true);
-        return f;
     }
 
-    @Nullable
-    @SuppressWarnings({"unchecked", "rawtypes"})
-    private static Object enumValue(@Nullable Class<?> enumClass, String name) {
-        if (enumClass == null || !enumClass.isEnum()) {
-            return null;
-        }
+    private static final Api API = resolve("recipeTypes", () -> {
+        if (!ModList.get().isLoaded(MOD_ID)) return null;
         try {
-            return Enum.valueOf((Class) enumClass, name);
-        } catch (IllegalArgumentException ignored) {
-            return null;
+            return new Api("vazkii.botania.", Class.forName("vazkii.botania.common.crafting.BotaniaRecipeTypes"), false);
+        } catch (ClassNotFoundException missingSnapshot) {
+            return new Api("velrondevs.botania.", Class.forName("velrondevs.botania.registry.BotaniaRecipeTypes"), true);
         }
+    });
+
+    private static Field field(Class<?> owner, String name) throws ReflectiveOperationException {
+        var field = owner.getDeclaredField(name);
+        field.setAccessible(true);
+        return field;
     }
 
-    // ===== Class predicates =====
+    private record Pool(Class<?> block, RecipeType<?> recipe, Method current, Method receive,
+                        Method matching, Method effect) {}
+    private static final Pool POOL = API == null ? null : resolve("manaPool", () -> {
+        var block = API.machine("mana.ManaPool");
+        var matching = block.getMethod(API.revived ? "getMatchingRecipeHolder" : "getMatchingRecipe",
+                ItemStack.class, BlockState.class);
+        if (matching.getReturnType() != RecipeHolder.class) throw new NoSuchMethodException(matching.toString());
+        return new Pool(block, API.recipe("MANA_INFUSION_TYPE"), block.getMethod("getCurrentMana"),
+                block.getMethod("receiveMana", int.class), matching, block.getMethod("craftingEffect", boolean.class));
+    });
+
+    private record Apothecary(Class<?> block, RecipeType<?> recipe, Method fluid, Method setFluid,
+                              Object water, Object empty, Method reagent) {}
+    private static final Apothecary PETAL = API == null ? null : resolve("petalApothecary", () -> {
+        var block = API.machine("PetalApothecary");
+        var state = API.type("api.block.PetalApothecary$State");
+        return new Apothecary(block, API.recipe("PETAL_APOTHECARY_TYPE", "PETAL_TYPE"),
+                block.getMethod("getFluid"), block.getMethod("setFluid", state),
+                state.getField("WATER").get(null), state.getField("EMPTY").get(null),
+                API.type("api.recipe.RecipeWithReagent").getMethod("getReagent"));
+    });
+
+    private record Portal(Class<?> block, RecipeType<?> recipe, Class<?> trade, Field ticks,
+                          Object onX, Object onZ) {}
+    private static final Portal PORTAL = API == null ? null : resolve("alfheimPortal", () -> {
+        var block = API.machine("AlfheimPortal");
+        var state = API.type("api.state.enums.AlfheimPortalState");
+        return new Portal(block, API.recipe("ELVEN_TRADE_TYPE"), API.type("api.recipe.ElvenTradeRecipe"),
+                field(block, "ticksOpen"), state.getField("ON_X").get(null), state.getField("ON_Z").get(null));
+    });
+
+    private record Plate(Class<?> block, RecipeType<?> recipe, Field mana, @Nullable Field required,
+                         @Nullable Method target) {}
+    private static final Plate PLATE = API == null ? null : resolve("terraPlate", () -> {
+        var block = API.machine("TerrestrialAgglomerationPlate");
+        return new Plate(block, API.recipe("TERRA_PLATE_TYPE"), field(block, "mana"),
+                API.revived ? null : field(block, "manaToGet"), API.revived ? block.getMethod("getTargetMana") : null);
+    });
+
+    private record Altar(Class<?> block, RecipeType<?> recipe, Field current, Field mana, Field required,
+                         Method inventory, Method reagent, @Nullable Method input, @Nullable Method catalysts,
+                         @Nullable Method returnsRunes, @Nullable Class<?> rune,
+                         @Nullable Constructor<?> containerInput) {}
+    private static final Altar ALTAR = API == null ? null : resolve("runicAltar", () -> {
+        var block = API.machine("RunicAltar");
+        var recipe = API.type("api.recipe.RunicAltarRecipe");
+        return new Altar(block, API.recipe("RUNIC_ALTAR_TYPE", "RUNE_TYPE"), field(block, "currentRecipe"),
+                field(block, "mana"), field(block, "manaToGet"), block.getMethod("getItemHandler"),
+                recipe.getMethod("getReagent"), API.revived ? null : block.getMethod("getRecipeInput"),
+                API.revived ? null : recipe.getMethod("getCatalysts"),
+                API.revived ? recipe.getMethod("returnsRunes") : null,
+                API.revived ? API.type("common.item.material.RuneItem") : null,
+                API.revived ? API.type("api.recipe.ContainerRecipeInput").getConstructor(Container.class) : null);
+    });
 
     public static boolean isManaPool(@Nullable BlockEntity be) {
-        return isAvailable() && manaPoolBeClass != null && manaPoolBeClass.isInstance(be);
+        return POOL != null && POOL.block.isInstance(be);
     }
 
     public static boolean isPetalApothecary(@Nullable BlockEntity be) {
-        return isAvailable() && petalApothecaryBeClass != null && petalApothecaryBeClass.isInstance(be);
+        return PETAL != null && PETAL.block.isInstance(be);
     }
 
     public static boolean isAlfheimPortal(@Nullable BlockEntity be) {
-        return isAvailable() && alfheimPortalBeClass != null && alfheimPortalBeClass.isInstance(be);
+        return PORTAL != null && PORTAL.block.isInstance(be);
     }
 
     public static boolean isRunicAltar(@Nullable BlockEntity be) {
-        return isAvailable() && runicAltarBeClass != null && runicAltarBeClass.isInstance(be);
+        return ALTAR != null && ALTAR.block.isInstance(be);
     }
 
     public static boolean isTerraPlate(@Nullable BlockEntity be) {
-        return isAvailable() && terraPlateBeClass != null && terraPlateBeClass.isInstance(be);
+        return PLATE != null && PLATE.block.isInstance(be);
     }
 
-    // ===== Mana Pool =====
+    @Nullable public static RecipeType<?> manaInfusionType() { return POOL == null ? null : POOL.recipe; }
+    @Nullable public static RecipeType<?> elvenTradeType() { return PORTAL == null ? null : PORTAL.recipe; }
+    @Nullable public static RecipeType<?> petalType() { return PETAL == null ? null : PETAL.recipe; }
+    @Nullable public static RecipeType<?> runeType() { return ALTAR == null ? null : ALTAR.recipe; }
+    @Nullable public static RecipeType<?> terraPlateType() { return PLATE == null ? null : PLATE.recipe; }
+
+    public static boolean isElvenTradeRecipe(Object recipe) {
+        return PORTAL != null && PORTAL.trade.isInstance(recipe);
+    }
 
     public static int manaPoolCurrentMana(BlockEntity be) {
-        try {
-            return (int) getCurrentMana.invoke(be);
-        } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
-            CompatibilityDiagnostics.failure(BotaniaReflection.class, "manaPoolCurrentMana", ignored);
-            return 0;
-        }
+        var mana = resolve("manaPoolCurrentMana", () -> (int) POOL.current.invoke(be));
+        return mana == null ? 0 : mana;
     }
 
-    public static int manaPoolMaxMana(BlockEntity be) {
-        try {
-            return (int) getMaxMana.invoke(be);
-        } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
-            CompatibilityDiagnostics.failure(BotaniaReflection.class, "manaPoolMaxMana", ignored);
-            return 0;
-        }
-    }
-
-    public static void manaPoolReceiveMana(BlockEntity be, int delta) {
-        try {
-            receiveMana.invoke(be, delta);
-        } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
-            CompatibilityDiagnostics.failure(BotaniaReflection.class, "manaPoolReceiveMana", ignored);
-        }
+    public static boolean manaPoolReceiveMana(BlockEntity be, int delta) {
+        return Boolean.TRUE.equals(resolve("manaPoolReceiveMana", () -> {
+            POOL.receive.invoke(be, delta);
+            return true;
+        }));
     }
 
     public static void manaPoolCraftingEffect(BlockEntity be) {
-        try {
-            poolCraftingEffect.invoke(be, true);
-        } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
-            CompatibilityDiagnostics.failure(BotaniaReflection.class, "manaPoolCraftingEffect", ignored);
-        }
+        resolve("manaPoolCraftingEffect", () -> POOL.effect.invoke(be, true));
     }
 
-    /**
-     * Mirror of {@code ManaPoolBlockEntity#getMatchingRecipe(ItemStack, BlockState)}.
-     * Returns the {@code RecipeHolder<ManaInfusionRecipe>} whose ingredient
-     * accepts the given item and whose catalyst matches the block under the
-     * pool, or {@code null} when no recipe matches.
-     */
     @Nullable
     public static RecipeHolder<?> manaPoolMatchingRecipe(BlockEntity be, ItemStack stack, BlockState below) {
-        try {
-            var result = poolGetMatchingRecipe.invoke(be, stack, below);
-            return result instanceof RecipeHolder<?> holder ? holder : null;
-        } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
-            CompatibilityDiagnostics.failure(BotaniaReflection.class, "manaPoolMatchingRecipe", ignored);
-            return null;
-        }
-    }
-
-    // ===== Petal Apothecary =====
-
-    @Nullable
-    public static Object apothecaryFluid(BlockEntity be) {
-        try {
-            return apothecaryGetFluid.invoke(be);
-        } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
-            CompatibilityDiagnostics.failure(BotaniaReflection.class, "apothecaryFluid", ignored);
-            return null;
-        }
+        return resolve("manaPoolMatchingRecipe", () -> (RecipeHolder<?>) POOL.matching.invoke(be, stack, below));
     }
 
     public static boolean apothecaryHasWater(BlockEntity be) {
-        var fluid = apothecaryFluid(be);
-        return fluid != null && fluid == stateWater;
+        return PETAL != null && resolve("apothecaryFluid", () -> PETAL.fluid.invoke(be)) == PETAL.water;
     }
 
-    public static void apothecarySetEmpty(BlockEntity be) {
-        try {
-            apothecarySetFluid.invoke(be, stateEmpty);
-        } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
-            CompatibilityDiagnostics.failure(BotaniaReflection.class, "apothecarySetEmpty", ignored);
-        }
-    }
-
-    // ===== Alfheim Portal =====
-
-    public static int portalTicksOpen(BlockEntity be) {
-        try {
-            return portalTicksOpen.getInt(be);
-        } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
-            CompatibilityDiagnostics.failure(BotaniaReflection.class, "portalTicksOpen", ignored);
-            return 0;
-        }
+    public static boolean apothecarySetEmpty(BlockEntity be) {
+        return Boolean.TRUE.equals(resolve("apothecarySetEmpty", () -> {
+            PETAL.setFluid.invoke(be, PETAL.empty);
+            return true;
+        }));
     }
 
     public static boolean portalIsOpen(BlockEntity be, BlockState state) {
-        // Either the BE ticks-open counter says "open" or the controller's
-        // block state is in one of the ON_X/ON_Z values.
-        if (portalTicksOpen(be) > 0) {
-            return true;
-        }
-        for (var prop : state.getProperties()) {
-            if (alfheimPortalStateClass != null && alfheimPortalStateClass.isInstance(state.getValue(prop))) {
-                var value = state.getValue(prop);
-                return value == portalStateOnX || value == portalStateOnZ;
+        return Boolean.TRUE.equals(resolve("portalIsOpen", () -> {
+            if (PORTAL.ticks.getInt(be) > 0) return true;
+            for (var property : state.getProperties()) {
+                var value = state.getValue(property);
+                if (value == PORTAL.onX || value == PORTAL.onZ) return true;
             }
-        }
-        return false;
-    }
-
-    // ===== Runic Altar =====
-
-    @Nullable
-    public static RecipeHolder<?> altarCurrentRecipe(BlockEntity be) {
-        try {
-            var v = altarCurrentRecipe.get(be);
-            return v instanceof RecipeHolder<?> holder ? holder : null;
-        } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
-            CompatibilityDiagnostics.failure(BotaniaReflection.class, "altarCurrentRecipe", ignored);
-            return null;
-        }
-    }
-
-    public static int altarMana(BlockEntity be) {
-        try {
-            return altarMana.getInt(be);
-        } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
-            CompatibilityDiagnostics.failure(BotaniaReflection.class, "altarMana", ignored);
-            return 0;
-        }
-    }
-
-    public static int altarManaToGet(BlockEntity be) {
-        try {
-            return altarManaToGet.getInt(be);
-        } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
-            CompatibilityDiagnostics.failure(BotaniaReflection.class, "altarManaToGet", ignored);
-            return 0;
-        }
-    }
-
-    public static void altarResetState(BlockEntity be) {
-        try {
-            altarMana.setInt(be, 0);
-            altarManaToGet.setInt(be, 0);
-            altarCurrentRecipe.set(be, null);
-        } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
-            CompatibilityDiagnostics.failure(BotaniaReflection.class, "altarResetState", ignored);
-        }
-    }
-
-    // ===== Terra Plate =====
-
-    public static int terraMana(BlockEntity be) {
-        try {
-            return terraMana.getInt(be);
-        } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
-            CompatibilityDiagnostics.failure(BotaniaReflection.class, "terraMana", ignored);
-            return 0;
-        }
-    }
-
-    public static int terraManaToGet(BlockEntity be) {
-        try {
-            return terraManaToGet.getInt(be);
-        } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
-            CompatibilityDiagnostics.failure(BotaniaReflection.class, "terraManaToGet", ignored);
-            return 0;
-        }
+            return false;
+        }));
     }
 
     public static boolean terraIsIdle(BlockEntity be) {
-        return terraMana(be) == 0 && terraManaToGet(be) == 0;
+        return Boolean.TRUE.equals(resolve("terraIsIdle", () -> PLATE.mana.getInt(be) == 0
+                && (PLATE.target != null ? (int) PLATE.target.invoke(be) : PLATE.required.getInt(be)) == 0));
     }
 
-    // ===== SimpleInventory / Recipe helpers =====
+    @Nullable
+    public static RecipeHolder<?> altarCurrentRecipe(BlockEntity be) {
+        return resolve("altarCurrentRecipe", () -> (RecipeHolder<?>) ALTAR.current.get(be));
+    }
+
+    /** Revived caches the mana target but can leave currentRecipe unset until wand interaction. */
+    @Nullable
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    static RecipeHolder<?> chargedAltarRecipe(ServerLevel level, BlockEntity be, Container inventory) {
+        if (ALTAR.containerInput == null) return altarCurrentRecipe(be);
+        return resolve("chargedAltarRecipe", () -> {
+            var input = (RecipeInput) ALTAR.containerInput.newInstance(inventory);
+            var match = level.getRecipeManager().getRecipeFor((RecipeType) ALTAR.recipe, input, level);
+            return (RecipeHolder<?>) match.orElse(null);
+        });
+    }
+
+    public static int altarMana(BlockEntity be) {
+        var mana = resolve("altarMana", () -> ALTAR.mana.getInt(be));
+        return mana == null ? -1 : mana;
+    }
+
+    public static int altarManaToGet(BlockEntity be) {
+        var required = resolve("altarManaToGet", () -> ALTAR.required.getInt(be));
+        return required == null ? -1 : required;
+    }
+
+    public static void altarResetState(BlockEntity be) {
+        resolve("altarResetState", () -> {
+            ALTAR.mana.setInt(be, 0);
+            ALTAR.required.setInt(be, 0);
+            ALTAR.current.set(be, null);
+            return null;
+        });
+    }
 
     @Nullable
     public static Container simpleInventoryContainer(BlockEntity be) {
-        try {
-            return (Container) simpleBeGetItemHandler.invoke(be);
-        } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
-            CompatibilityDiagnostics.failure(BotaniaReflection.class, "simpleInventoryContainer", ignored);
-            return null;
-        }
+        return resolve("altarInventory", () -> (Container) ALTAR.inventory.invoke(be));
     }
 
-    /**
-     * Returns the live {@link RecipeInput} backing the BE's inventory.
-     * Cast freely to {@link Recipe#matches(RecipeInput, net.minecraft.world.level.Level) Recipe.matches}'s
-     * concrete input type at the call site.
-     */
     @Nullable
-    public static RecipeInput simpleInventoryRecipeInput(BlockEntity be) {
-        try {
-            var v = simpleBeGetRecipeInput.invoke(be);
-            return v instanceof RecipeInput input ? input : null;
-        } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
-            CompatibilityDiagnostics.failure(BotaniaReflection.class, "simpleInventoryRecipeInput", ignored);
-            return null;
-        }
+    public static Ingredient recipeReagent(Recipe<?> recipe) {
+        return resolve("recipeReagent", () -> {
+            var getter = recipe.getType() == runeType() ? ALTAR.reagent : PETAL.reagent;
+            return (Ingredient) getter.invoke(recipe);
+        });
     }
 
-    /**
-     * Constructs a Botania {@code ProcessingRecipeInput} backed by the
-     * given stack array. Returned object passes
-     * {@code Recipe.matches(ProcessingRecipeInput, Level)} for all
-     * Botania recipe types whose input type parameter is
-     * {@code ProcessingRecipeInput} (elven trade, runic altar, terra
-     * plate, petal apothecary). Returns {@code null} when the reflection
-     * handle wasn't resolved.
-     */
+    /** Snapshot recipes store catalysts separately. Revived already includes runes in getIngredients(). */
+    @SuppressWarnings("unchecked")
     @Nullable
-    public static RecipeInput createProcessingInput(ItemStack[] stacks) {
-        if (stacksProcessingInputCtor == null) {
-            return null;
-        }
-        try {
-            return (RecipeInput) stacksProcessingInputCtor.newInstance((Object) stacks);
-        } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
-            CompatibilityDiagnostics.failure(BotaniaReflection.class, "createProcessingInput", ignored);
-            return null;
-        }
+    static List<Ingredient> extraAltarInputs(Recipe<?> recipe) {
+        if (ALTAR.catalysts == null) return List.of();
+        return resolve("getCatalysts", () -> (List<Ingredient>) ALTAR.catalysts.invoke(recipe));
     }
 
-    public static boolean stateIngredientAccepts(Object stateIngredient, BlockState state) {
-        try {
-            return (boolean) stateIngredientTest.invoke(stateIngredient, state);
-        } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
-            CompatibilityDiagnostics.failure(BotaniaReflection.class, "stateIngredientAccepts", ignored);
-            return false;
-        }
-    }
-
-    // ===== Recipe types =====
-
-    @Nullable public static RecipeType<?> manaInfusionType() { return manaInfusionType; }
-    @Nullable public static RecipeType<?> elvenTradeType() { return elvenTradeType; }
-    @Nullable public static RecipeType<?> petalType() { return petalType; }
-    @Nullable public static RecipeType<?> runeType() { return runeType; }
-    @Nullable public static RecipeType<?> terraPlateType() { return terraPlateType; }
-
-    // ===== Recipe class predicates (used by lookup module to filter holders) =====
-
-    public static boolean isManaInfusionRecipe(Object recipe) {
-        return manaInfusionRecipeClass != null && manaInfusionRecipeClass.isInstance(recipe);
-    }
-
-    public static boolean isElvenTradeRecipe(Object recipe) {
-        return elvenTradeRecipeClass != null && elvenTradeRecipeClass.isInstance(recipe);
-    }
-
-    public static boolean isPetalApothecaryRecipe(Object recipe) {
-        return petalApothecaryRecipeClass != null && petalApothecaryRecipeClass.isInstance(recipe);
-    }
-
-    public static boolean isRunicAltarRecipe(Object recipe) {
-        return runicAltarRecipeClass != null && runicAltarRecipeClass.isInstance(recipe);
-    }
-
-    public static boolean isTerraPlateRecipe(Object recipe) {
-        return terraPlateRecipeClass != null && terraPlateRecipeClass.isInstance(recipe);
-    }
-
-    /**
-     * Generic helper: invokes a zero-arg method on a recipe whose return
-     * type the caller knows. Used by the lookup module to pull
-     * {@code getManaToConsume() / getMana() / getOutputs() / ...} without
-     * compiling against Botania.
-     */
-    public static <T> Optional<T> invokeRecipeMethod(Object recipe, String methodName, Class<T> resultType) {
-        try {
-            var m = ReflectionSupport.findMethodCached(recipe.getClass(), methodName).orElse(null);
-            if (m == null) {
-                return Optional.empty();
+    @Nullable
+    static List<Ingredient> altarReturns(Recipe<?> recipe) {
+        if (ALTAR.returnsRunes == null) return extraAltarInputs(recipe);
+        return resolve("returnsRunes", () -> {
+            if (!(boolean) ALTAR.returnsRunes.invoke(recipe)) return List.of();
+            var returns = new ArrayList<Ingredient>();
+            for (var ingredient : recipe.getIngredients()) {
+                var runes = Arrays.stream(ingredient.getItems())
+                        .filter(stack -> ALTAR.rune.isInstance(stack.getItem())).toArray(ItemStack[]::new);
+                if (runes.length > 0) returns.add(Ingredient.of(runes));
             }
-            var v = m.invoke(recipe);
-            if (v == null) {
-                return Optional.empty();
+            return returns;
+        });
+    }
+
+    /** Mixed tags can accept both runes and consumables. Check the actual assignment before inserting. */
+    static boolean matchesRuneReturns(Recipe<?> recipe, List<ItemStack> inputs, List<GenericStack> outputs) {
+        if (ALTAR.returnsRunes == null) return true;
+        return Boolean.TRUE.equals(resolve("matchesRuneReturns", () -> {
+            if (!(boolean) ALTAR.returnsRunes.invoke(recipe)) return true;
+            var remaining = new ArrayList<>(outputs);
+            for (var stack : inputs) {
+                if (ALTAR.rune.isInstance(stack.getItem())
+                        && !remaining.remove(new GenericStack(AEItemKey.of(stack), 1))) {
+                    return false;
+                }
             }
-            if (!resultType.isInstance(v)) {
-                return Optional.empty();
+            return remaining.size() == 1;
+        }));
+    }
+
+    /** Read actual stacks before clearing the altar so returned runes keep their components. */
+    @Nullable
+    @SuppressWarnings("unchecked")
+    static List<ItemStack> altarRemainders(Recipe<?> recipe, BlockEntity be, Container inventory) {
+        return resolve("altarRemainders", () -> {
+            if (ALTAR.returnsRunes == null) {
+                var input = (RecipeInput) ALTAR.input.invoke(be);
+                return ((Recipe<RecipeInput>) recipe).getRemainingItems(input);
             }
-            return Optional.of(resultType.cast(v));
-        } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
-            CompatibilityDiagnostics.failure(BotaniaReflection.class, "invokeRecipeMethod", ignored);
-            return Optional.empty();
-        }
+            if (!(boolean) ALTAR.returnsRunes.invoke(recipe)) return List.of();
+            var returns = new ArrayList<ItemStack>();
+            for (int i = 0; i < inventory.getContainerSize(); i++) {
+                var stack = inventory.getItem(i);
+                if (ALTAR.rune.isInstance(stack.getItem())) returns.add(stack.copy());
+            }
+            return returns;
+        });
     }
 
     public static int invokeRecipeIntMethod(Object recipe, String methodName, int fallback) {
-        try {
-            var m = ReflectionSupport.findMethodCached(recipe.getClass(), methodName).orElse(null);
-            if (m == null) {
-                return fallback;
-            }
-            var v = m.invoke(recipe);
-            return v instanceof Integer i ? i : fallback;
-        } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
-            CompatibilityDiagnostics.failure(BotaniaReflection.class, "invokeRecipeIntMethod", ignored);
-            return fallback;
-        }
-    }
-
-    /**
-     * Helper that lets adapters reflectively use the recipe's
-     * {@code getReagent()} when it's a {@link #recipeWithReagentClass}.
-     */
-    @Nullable
-    public static net.minecraft.world.item.crafting.Ingredient recipeReagent(Object recipe) {
-        try {
-            if (recipeWithReagentClass == null || !recipeWithReagentClass.isInstance(recipe)) {
-                return null;
-            }
-            var v = reagentGetReagent.invoke(recipe);
-            return v instanceof net.minecraft.world.item.crafting.Ingredient ing ? ing : null;
-        } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
-            CompatibilityDiagnostics.failure(BotaniaReflection.class, "recipeReagent.4", ignored);
-            return null;
-        }
-    }
-
-    /**
-     * Returns the recipe's catalyst ingredient list when it's a
-     * {@link #recipeWithCatalystsClass}; empty list when the recipe
-     * has no catalysts or doesn't implement the interface. Catalysts
-     * sit in the same inventory as the regular ingredients and
-     * {@code matches()} requires {@code input.size() == ingredients.size() +
-     * catalysts.size()} &mdash; so adapters must dispatch them together
-     * with the ingredients and reclaim them from
-     * {@code recipe.getRemainingItems(input)} after the craft.
-     */
-    public static java.util.List<net.minecraft.world.item.crafting.Ingredient>
-            recipeCatalysts(Object recipe) {
-        try {
-            if (recipeWithCatalystsClass == null || !recipeWithCatalystsClass.isInstance(recipe)) {
-                return java.util.List.of();
-            }
-            var v = catalystsGetCatalysts.invoke(recipe);
-            if (v instanceof java.util.List<?> list) {
-                var out = new java.util.ArrayList<net.minecraft.world.item.crafting.Ingredient>(list.size());
-                for (var entry : list) {
-                    if (entry instanceof net.minecraft.world.item.crafting.Ingredient ing) {
-                        out.add(ing);
-                    }
-                }
-                return out;
-            }
-            return java.util.List.of();
-        } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
-            CompatibilityDiagnostics.failure(BotaniaReflection.class, "recipeReagent.3", ignored);
-            return java.util.List.of();
-        }
-    }
-
-    /**
-     * Reflectively calls {@code recipe.getRemainingItems(input)},
-     * returning the per-slot list of "items the recipe consumes but
-     * leaves in the inventory" (Botania uses this for catalysts).
-     * Returns an empty list on any failure so the adapter can fall
-     * back to "no catalysts to reclaim" without crashing.
-     */
-    public static java.util.List<net.minecraft.world.item.ItemStack>
-            recipeRemainingItems(Object recipe, net.minecraft.world.item.crafting.RecipeInput input) {
-        try {
-            var m = ReflectionSupport.findMethodCached(recipe.getClass(), "getRemainingItems", input.getClass())
-                    .orElse(null);
-            if (m == null) {
-                throw new NoSuchMethodException();
-            }
-            var v = m.invoke(recipe, input);
-            if (v instanceof java.util.List<?> list) {
-                var out = new java.util.ArrayList<net.minecraft.world.item.ItemStack>(list.size());
-                for (var entry : list) {
-                    if (entry instanceof net.minecraft.world.item.ItemStack stack) {
-                        out.add(stack);
-                    }
-                }
-                return out;
-            }
-            return java.util.List.of();
-        } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
-            CompatibilityDiagnostics.failure(BotaniaReflection.class, "recipeReagent.2", ignored);
-            // Try the more generic RecipeInput overload (matches the bridge
-            // method generated by the parameterised Recipe interface).
-            try {
-                var m = ReflectionSupport.findMethodCached(recipe.getClass(), "getRemainingItems",
-                        net.minecraft.world.item.crafting.RecipeInput.class).orElse(null);
-                if (m == null) {
-                    return java.util.List.of();
-                }
-                var v = m.invoke(recipe, input);
-                if (v instanceof java.util.List<?> list) {
-                    var out = new java.util.ArrayList<net.minecraft.world.item.ItemStack>(list.size());
-                    for (var entry : list) {
-                        if (entry instanceof net.minecraft.world.item.ItemStack stack) {
-                            out.add(stack);
-                        }
-                    }
-                    return out;
-                }
-            } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored2) {
-                CompatibilityDiagnostics.failure(BotaniaReflection.class, "recipeReagent", ignored2);
-                // Fall through.
-            }
-            return java.util.List.of();
-        }
-    }
-
-    @SuppressWarnings("unused")
-    private interface IntSupplierFn extends IntFunction<Integer> {
+        var value = resolve(methodName, () -> ReflectionSupport.findMethodCached(recipe.getClass(), methodName)
+                .orElseThrow(NoSuchMethodException::new).invoke(recipe));
+        return value instanceof Integer i ? i : fallback;
     }
 }

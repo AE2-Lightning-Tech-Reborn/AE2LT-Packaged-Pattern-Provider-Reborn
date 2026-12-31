@@ -17,7 +17,7 @@ import appeng.api.stacks.GenericStack;
 import appeng.api.stacks.KeyCounter;
 
 import com.moakiee.ae2lt.packaged.logic.PackagedPatternProviderLogic.DispatchAccess;
-import com.moakiee.ae2lt.packaged.logic.PackagedPatternProviderLogic.LaneEnv;
+import com.moakiee.ae2lt.packaged.logic.ProviderLanes.LaneEnv;
 import com.moakiee.ae2lt.packaged.logic.multiblock.LinearVirtualCraftingAdapter;
 import com.moakiee.ae2lt.packaged.logic.multiblock.UnboundedVirtualCraftingAdapter;
 import com.moakiee.ae2lt.packaged.logic.multiblock.VirtualCraftingAdapter;
@@ -138,6 +138,7 @@ final class VirtualLaneDispatch {
             if (!unbounded && !limiter.tryAcquire(candidate.lane(), gameTick)) {
                 continue;
             }
+            if (!result.commit().apply(stack -> access.enqueue(List.of(stack)))) continue;
             access.enqueue(result.outputs());
             var sound = soundId(virtualAdapter);
             if (sound != null) pendingFlushSoundId = sound;

@@ -2,6 +2,7 @@ package com.moakiee.ae2lt.packaged.logic.multiblock.ars;
 
 import appeng.api.stacks.AEItemKey;
 import appeng.api.stacks.GenericStack;
+import com.moakiee.ae2lt.packaged.logic.multiblock.CompatibilityDiagnostics;
 import java.util.List;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.item.ItemEntity;
@@ -20,7 +21,13 @@ public final class ArsScribesState {
     public static boolean hasOutput(BlockEntity tile) { return tile.getPersistentData().contains(OUTPUT); }
     public static void begin(BlockEntity tile) {
         tile.getPersistentData().putBoolean(ACTIVE, true);
-        tile.setChanged();
+        // The native recipe, consumed stacks and payment marker already belong to the
+        // table. A notification failure must not trigger either input or XP compensation.
+        try {
+            tile.setChanged();
+        } catch (RuntimeException | LinkageError failure) {
+            CompatibilityDiagnostics.failure(ArsScribesState.class, "notify paid scribe start", failure);
+        }
     }
     public static boolean capture(BlockEntity tile, Entity entity) {
         if (!active(tile) || !(entity instanceof ItemEntity item) || item.getItem().isEmpty()) return false;

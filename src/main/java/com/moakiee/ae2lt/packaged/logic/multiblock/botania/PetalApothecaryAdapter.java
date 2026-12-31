@@ -148,7 +148,8 @@ public final class PetalApothecaryAdapter implements VirtualCraftingAdapter {
         }
         var allIngredients = new ArrayList<Ingredient>(recipe.getIngredients());
         var reagent = BotaniaReflection.recipeReagent(recipe);
-        if (reagent != null && !reagent.isEmpty()) {
+        if (reagent == null) return false;
+        if (!reagent.isEmpty()) {
             allIngredients.add(reagent);
         }
         for (var ing : allIngredients) {
@@ -269,7 +270,8 @@ public final class PetalApothecaryAdapter implements VirtualCraftingAdapter {
         // Consume recipe ingredients + reagent strictly from itemAvailable.
         var ingredients = new ArrayList<Ingredient>(recipe.getIngredients());
         var reagent = BotaniaReflection.recipeReagent(recipe);
-        if (reagent != null && !reagent.isEmpty()) {
+        if (reagent == null) return null;
+        if (!reagent.isEmpty()) {
             ingredients.add(reagent);
         }
         if (!consumeIngredientsStrict(ingredients, craftRatio, itemAvailable)) {
@@ -303,8 +305,8 @@ public final class PetalApothecaryAdapter implements VirtualCraftingAdapter {
         // keeps its current state so a "bucket-fed" pattern can run on
         // an empty basin and an explicit "fluid-fed" pattern doesn't
         // accidentally drain a basin a player just refilled.
-        if (water == WaterSource.BASIN) {
-            BotaniaReflection.apothecarySetEmpty(be);
+        if (water == WaterSource.BASIN && !BotaniaReflection.apothecarySetEmpty(be)) {
+            return null;
         }
 
         // Build the output list: always the primary recipe result; with

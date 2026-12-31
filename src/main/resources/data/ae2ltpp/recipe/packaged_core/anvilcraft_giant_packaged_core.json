@@ -1,0 +1,90 @@
+{
+  "neoforge:conditions": [
+    {
+      "type": "neoforge:mod_loaded",
+      "modid": "anvilcraft"
+    }
+  ],
+  "type": "anvilcraft:4d_multiblock",
+  "definitions": [
+    {
+      "grid": [
+        [
+          "A  ",
+          "   ",
+          "   "
+        ],
+        [
+          "   ",
+          " 0 ",
+          "   "
+        ],
+        [
+          "   ",
+          "   ",
+          "  A"
+        ]
+      ],
+      "mapping": {
+        "0": {
+          "blocks": "ae2ltpp:giant_core_blank"
+        },
+        "A": {
+          "blocks": "minecraft:air"
+        }
+      }
+    },
+    {
+      "grid": [
+        [
+          "000",
+          "000",
+          "000"
+        ],
+        [
+          "000",
+          "000",
+          "000"
+        ],
+        [
+          "000",
+          "000",
+          "000"
+        ]
+      ],
+      "mapping": {
+        "0": {
+          "blocks": "anvilcraft:giant_anvil"
+        }
+      }
+    },
+    {
+      "grid": [
+        [
+          "000",
+          "000",
+          "000"
+        ],
+        [
+          "000",
+          "000",
+          "000"
+        ],
+        [
+          "000",
+          "000",
+          "000"
+        ]
+      ],
+      "mapping": {
+        "0": {
+          "blocks": "anvilcraft:acceleration_ring"
+        }
+      }
+    }
+  ],
+  "result": {
+    "id": "ae2ltpp:anvilcraft_giant_packaged_core",
+    "count": 1
+  }
+}

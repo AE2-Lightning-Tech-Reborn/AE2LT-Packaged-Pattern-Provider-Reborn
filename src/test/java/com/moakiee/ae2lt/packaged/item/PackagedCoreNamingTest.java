@@ -66,7 +66,10 @@ class PackagedCoreNamingTest {
             "fa_black_hole_packaged_core",
             "resonant_packaged_core",
             "fd_cooking_pot_packaged_core",
-            "ad_extreme_cooking_pot_packaged_core");
+            "ad_extreme_cooking_pot_packaged_core",
+            "anvilcraft_workstation_packaged_core",
+            "anvilcraft_hammer_packaged_core",
+            "anvilcraft_giant_packaged_core");
 
     private static final List<String> MATERIAL_CORE_ITEM_IDS = List.of(
             "basic_packaged_core");

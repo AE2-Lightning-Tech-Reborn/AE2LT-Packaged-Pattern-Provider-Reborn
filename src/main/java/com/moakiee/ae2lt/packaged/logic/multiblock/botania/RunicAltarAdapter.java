@@ -34,85 +34,9 @@ import com.moakiee.ae2lt.packaged.logic.multiblock.binding.BindingMode;
 import com.moakiee.ae2lt.packaged.logic.multiblock.binding.BindingResult;
 
 /**
- * Hybrid adapter for the Runic Altar &mdash; REAL dispatch (we feed
- * recipe ingredients + catalysts into the altar's actual inventory so
- * it accumulates mana from the player's mana spreaders), <i>virtual</i>
- * extract (once the altar's own state machine signals "ready", we
- * synthesise the output stack from the recipe and reset altar state
- * directly without waiting for the player to right-click with a wand).
- *
- * <p><b>Recipe shape:</b> Botania's {@code RunicAltarRecipe}
- * implements both {@code RecipeWithReagent} and
- * {@code RecipeWithCatalysts}. Three logical input groups:
- * <ol>
- *   <li><b>ingredients</b> ({@code getIngredients()}) &mdash; runes,
- *       petals, dusts that are <i>consumed</i> by the craft.</li>
- *   <li><b>catalysts</b> ({@code getCatalysts()}) &mdash; helper
- *       runes that sit in the inventory alongside the ingredients
- *       and are <i>returned</i> after the craft (via
- *       {@code getRemainingItems(input)}).</li>
- *   <li><b>reagent</b> ({@code getReagent()}, always livingrock)
- *       &mdash; tossed as a player-held item / on-altar
- *       {@code ItemEntity} to trigger the craft. <i>Never</i> placed
- *       in the altar inventory.</li>
- * </ol>
- * <p>Botania's {@code matches()} requires
- * {@code input.size() == ingredients.size() + catalysts.size()} (no
- * more, no less). Dispatching the reagent into a slot, or omitting
- * the catalysts, would make {@code updateRecipe()} fail and the altar
- * would sit idle forever.
- *
- * <p><b>Reagent semantics in vanilla:</b> the player places the
- * ingredients + catalysts into the altar inventory (right-clicks =
- * {@code addItem} path B), waits for the surrounding spreaders to fill
- * the mana bar, then tosses a livingrock onto the altar (which sits as
- * an {@code ItemEntity} via {@code addItem} path A) and right-clicks
- * with the Wand of the Forest. The wand handler
- * ({@code onUsedByWand}) consumes one livingrock from the entity list,
- * assembles the output, drops it as an {@code ItemEntity} above the
- * altar and clears the inventory + resets state, restoring catalysts
- * via {@code getRemainingItems(input)}.
- *
- * <p><b>Adapter behaviour:</b>
- * <ul>
- *   <li><b>dispatch (REAL)</b>: writes
- *       {@code ingredients + catalysts} into the altar inventory slots
- *       (in that exact order). The reagent gets its own
- *       {@link TargetSlot} with a "void" inserter that debits one
- *       livingrock from the AE {@link KeyCounter} <i>without</i>
- *       placing it anywhere &mdash; this models the player consuming
- *       a livingrock to trigger the craft.</li>
- *   <li><b>extract (VIRTUAL)</b>: when
- *       {@code currentRecipe != null && mana >= manaToGet}, we
- *       assemble the output, reflectively call
- *       {@code recipe.getRemainingItems(getRecipeInput())} to gather
- *       the catalysts that have to flow back to the network, clear
- *       the inventory, zero the mana fields and drop
- *       {@code currentRecipe} back to null. The player sees the
- *       altar animate once but never needs to swing a wand.</li>
- * </ul>
- *
- * <p>Batch policy: K=1 only. The altar's internal state machine runs
- * one recipe at a time and the player-visible craft is a single cycle;
- * batching would require multiple sequential dispatches anyway.
- *
- * <p>Anti-duplication path:
- * <ul>
- *   <li>bind validates the pattern's declared output key against the
- *       recipe's real {@code getResultItem(...)} key (NBT-strict under
- *       STRICT, item-id-only under ID_ONLY) and that the pattern's
- *       declared inputs cover every recipe ingredient + catalyst +
- *       reagent &mdash; wrong-machine patterns refuse to bind so the
- *       CPU does not dead-lock on a plan that will never succeed.</li>
- *   <li>plan picks each ingredient + catalyst + reagent stack from
- *       the runtime {@link KeyCounter} via NBT-strict
- *       {@code ingredient.test} and hands the actual key.toStack(1)
- *       either to the altar inventory (ingredients + catalysts) or to
- *       the void inserter (reagent).</li>
- *   <li>Output stacks are {@code AEItemKey.of(...)} verbatim &mdash;
- *       the recipe's primary result plus any catalysts reflected back
- *       by {@code getRemainingItems(...)}.</li>
- * </ul>
+ * The altar receives physical ingredients and charges from mana spreaders.
+ * Livingrock is debited separately. Only the provider that paid for the
+ * craft may collect the result and the recipe's returned runes.
  */
 public final class RunicAltarAdapter implements MultiblockAdapter {
 
@@ -191,9 +115,12 @@ public final class RunicAltarAdapter implements MultiblockAdapter {
             return false;
         }
         var allIngredients = new ArrayList<Ingredient>(recipe.getIngredients());
-        allIngredients.addAll(BotaniaReflection.recipeCatalysts(recipe));
+        var extra = BotaniaReflection.extraAltarInputs(recipe);
+        if (extra == null) return false;
+        allIngredients.addAll(extra);
         var reagent = BotaniaReflection.recipeReagent(recipe);
-        if (reagent != null && !reagent.isEmpty()) {
+        if (reagent == null) return false;
+        if (!reagent.isEmpty()) {
             allIngredients.add(reagent);
         }
         for (var ing : allIngredients) {
@@ -282,23 +209,12 @@ public final class RunicAltarAdapter implements MultiblockAdapter {
         }
 
         var recipe = bind.holder().value();
-        // Build the assignment in two parts:
-        //   inventorySlotItems = ingredients ++ catalysts
-        //     - go into the altar inventory slots (matches() requires
-        //       input.size() == ingredients.size() + catalysts.size()).
-        //   reagent (livingrock)
-        //     - routed through a void inserter so AE deducts one copy
-        //       from the network without ever placing it into the wrong
-        //       inventory slot.
-        // All three halves share the same KeyCounter pool so the strict
-        // "no swallowing" invariant in pickKeyCounterStacks still holds.
-        var ingredientsList = new ArrayList<Ingredient>(recipe.getIngredients());
-        var catalystsList = BotaniaReflection.recipeCatalysts(recipe);
+        var extra = BotaniaReflection.extraAltarInputs(recipe);
         var reagent = BotaniaReflection.recipeReagent(recipe);
-        boolean hasReagent = reagent != null && !reagent.isEmpty();
-
-        var inventorySlotIngredients = new ArrayList<Ingredient>(ingredientsList);
-        inventorySlotIngredients.addAll(catalystsList);
+        if (extra == null || reagent == null) return null;
+        boolean hasReagent = !reagent.isEmpty();
+        var inventorySlotIngredients = new ArrayList<Ingredient>(recipe.getIngredients());
+        inventorySlotIngredients.addAll(extra);
 
         var allList = new ArrayList<Ingredient>(inventorySlotIngredients);
         if (hasReagent) {
@@ -319,7 +235,9 @@ public final class RunicAltarAdapter implements MultiblockAdapter {
         if (assignment.size() != expectedAssignmentSize) {
             return null;
         }
-        if (nonEmptyInventoryCount > inv.getContainerSize()) {
+        if (nonEmptyInventoryCount > inv.getContainerSize()
+                || !BotaniaReflection.matchesRuneReturns(recipe, assignment.subList(0, nonEmptyInventoryCount),
+                        pattern.getOutputs())) {
             return null;
         }
 
@@ -383,10 +301,6 @@ public final class RunicAltarAdapter implements MultiblockAdapter {
         if (!BotaniaReflection.isRunicAltar(be)) {
             return List.of();
         }
-        var currentRecipe = BotaniaReflection.altarCurrentRecipe(be);
-        if (currentRecipe == null) {
-            return List.of();
-        }
         int mana = BotaniaReflection.altarMana(be);
         int manaToGet = BotaniaReflection.altarManaToGet(be);
         if (manaToGet <= 0 || mana < manaToGet) {
@@ -404,6 +318,10 @@ public final class RunicAltarAdapter implements MultiblockAdapter {
             return List.of();
         }
 
+        var inv = BotaniaReflection.simpleInventoryContainer(be);
+        if (inv == null) return List.of();
+        var currentRecipe = BotaniaReflection.chargedAltarRecipe(level, be, inv);
+        if (currentRecipe == null) return List.of();
         ItemStack result;
         try {
             result = currentRecipe.value().getResultItem(level.registryAccess());
@@ -414,31 +332,9 @@ public final class RunicAltarAdapter implements MultiblockAdapter {
             return List.of();
         }
         var resultKey = AEItemKey.of(result);
-        // No AllowedOutputFilter check here. The altar is a closed-loop
-        // BE we dispatched into ourselves: the {@code currentRecipe} is
-        // strictly the one we matched at bind time (the BE only assigns
-        // it via {@code updateRecipe} from its own inventory, which we
-        // wrote), and the catalyst stacks are pulled directly via
-        // {@code RunicAltarRecipe.getRemainingItems(input)}. There is no
-        // "shared inventory / broad dropped-item area" the filter would
-        // be defending against here, and the bind-time
-        // {@code validatePatternRunicOutputs} already enforces the
-        // pattern-output allow-list.
-
-        // Snapshot catalysts (copies) BEFORE clearing the inventory:
-        // RunicAltarRecipe.getRemainingItems(input) consults the live
-        // input but copies each catalyst stack it returns, so doing
-        // this before clearContent() is the safe order even though the
-        // returned stacks themselves don't alias the inventory.
-        var catalystStacks = collectCatalystStacks(currentRecipe.value(), be);
-
-        // Virtual extract: clear inventory + reset state instead of
-        // waiting for the player to right-click. The altar's animation
-        // had already played for the player to see the cycle.
-        var inv = BotaniaReflection.simpleInventoryContainer(be);
-        if (inv != null) {
-            inv.clearContent();
-        }
+        var catalystStacks = BotaniaReflection.altarRemainders(currentRecipe.value(), be, inv);
+        if (catalystStacks == null) return List.of();
+        inv.clearContent();
         BotaniaReflection.altarResetState(be);
         be.setChanged();
         // Clear the dispatch flag now that this craft is fully harvested,
@@ -483,27 +379,6 @@ public final class RunicAltarAdapter implements MultiblockAdapter {
         }
         return List.copyOf(outputs);
     }
-
-    /**
-     * Reflectively pulls {@code recipe.getRemainingItems(getRecipeInput())}
-     * out of the altar so any catalysts &mdash; e.g. the {@code rune_winter}
-     * + {@code rune_fire} that gluttony uses &mdash; flow back to the AE
-     * network instead of being voided when we clear the inventory.
-     * Empty entries are discarded by the caller.
-     */
-    private static List<ItemStack> collectCatalystStacks(
-            net.minecraft.world.item.crafting.Recipe<?> recipe, BlockEntity be) {
-        var input = BotaniaReflection.simpleInventoryRecipeInput(be);
-        if (input == null) {
-            return List.of();
-        }
-        return BotaniaReflection.recipeRemainingItems(recipe, input);
-    }
-
-    // allowsAutoReturn intentionally not overridden. Default {@code true}
-    // applies: the altar is a closed BE and {@link #extractOutputs} only
-    // emits stacks derived from the live recipe + getRemainingItems, both
-    // of which are pinned by the bind-time validation.
 
     /**
      * Greedy per-ingredient assignment: each non-empty ingredient

@@ -50,9 +50,13 @@ public final class PackagedCoreJeiPlugin implements IModPlugin {
         FAJeiRecipes.categories(registration);
         MaidAltarJeiRecipes.categories(registration);
         RavenInfusionJeiRecipes.categories(registration);
+        RoyalSmithingJeiCategory.categories(registration);
         helpers = registration.getJeiHelpers();
         registration.addRecipeCategories(new Category(helpers.getGuiHelper()
                 .createDrawableItemStack(PPItems.BASIC_PACKAGED_CORE.toStack())));
+    }
+    @Override public void registerRecipeCatalysts(IRecipeCatalystRegistration registration) {
+        RoyalSmithingJeiCategory.catalysts(registration);
     }
     @Override public void registerIngredients(IModIngredientRegistration registration) {
         PackagedResourceIngredients.register(registration);
@@ -84,6 +88,7 @@ public final class PackagedCoreJeiPlugin implements IModPlugin {
         FAJeiRecipes.recipes(available);
         MaidAltarJeiRecipes.recipes(available);
         RavenInfusionJeiRecipes.recipes(available);
+        RoyalSmithingJeiCategory.recipes(available);
         var recipes = new ArrayList<CoreRecipe>();
         if (mirrorNativeRecipes) {
             collectNativeRecipes(available, recipes);
@@ -96,7 +101,7 @@ public final class PackagedCoreJeiPlugin implements IModPlugin {
         var manager = available.getRecipeManager();
         var results = new ArrayList<ItemStack>();
         results.add(PPItems.BASIC_PACKAGED_CORE.toStack());
-        for (var definition : PackagedCoreDefinition.all()) {
+        for (var definition : PackagedCoreDefinition.registered()) {
             results.add(definition.runtimeItem().get().getDefaultInstance());
         }
         for (var result : results) {

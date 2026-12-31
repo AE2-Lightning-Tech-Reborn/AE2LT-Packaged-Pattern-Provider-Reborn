@@ -4,6 +4,17 @@
 
 Re-Avaritia / Extended Crafting 的 [统一虚拟合成专项](VIRTUAL_TABLES_COMPATIBILITY.zh-CN.md) 使用 `scripts/virtual-tables-test.init.gradle`，包含 58 项原生测试，加入真实 KubeJS 后为 62 项，并验证实际资源重载及旧版锻台 schema。终焉锻造台也可通过 [16 项独立专项与 JSONL 探针](AVARITIA_SMITHING_TESTS.zh-CN.md) 单独运行，入口为 `scripts/smithing-test.init.gradle`。
 
+## 植物魔法
+
+Botania 455-SNAPSHOT 和 Botania Revived 共用模组 ID `botania`，每次运行只传入一个版本。测试覆盖五种机器的识别和样板绑定、魔力池扣费、花药台返桶、符文祭坛返还、精灵传送门开关、泰拉钢回收和封包核心配方。传送门测试通过设置开启计时模拟已开启状态。
+
+```sh
+./gradlew --no-configuration-cache -I scripts/botania-test.init.gradle \
+  -Pneo_version=21.1.268 \
+  -PppBotaniaJar=/path/to/Botania-Revived-1.21.1-3.0.2-NeoForge.jar \
+  -PppPatchouliJar=/path/to/Patchouli-1.21.1-93-NEOFORGE.jar runGameTestServer
+```
+
 ## 合成确认界面初始化回归
 
 `scripts/core-confirm-client-test.init.gradle` 在独立客户端目录运行 `CoreConfirmationClientProbe`，测试类不进入发布 JAR。传入一个可丢弃测试世界的 `level.dat`；脚本只将它复制到 `build/core-confirm-client/saves/CoreConfirmQA`，不打开原世界。

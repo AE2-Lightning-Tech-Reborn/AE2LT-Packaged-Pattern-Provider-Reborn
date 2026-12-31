@@ -1,0 +1,22 @@
+// Isolated AnvilCraft integration. Use -PppAnvilCraftJar=/path/to/anvilcraft.jar for a local build.
+allprojects {
+    afterEvaluate {
+        configurations.implementation.dependencies.findAll { it.name == 'ae2wtlib_api' }.each { it.transitive = false }
+        configurations.runtimeOnly.dependencies.removeIf { dep ->
+            !(dep.group in ['org.appliedenergistics', 'com.moakiee.thunderbolt', 'top.theillusivec4.curios']
+                || (dep.group == 'de.mari_023' && dep.name == 'ae2wtlib')
+                || (dep instanceof org.gradle.api.artifacts.FileCollectionDependency
+                    && dep.files.files.any { it.name.startsWith('thunderbolt-') }))
+        }
+        sourceSets.create('anvilCraftTest') {
+            compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
+            runtimeClasspath += output + sourceSets.main.runtimeClasspath
+        }
+        dependencies.add('runtimeOnly', files(configurations.anvilCraftApi))
+        neoForge.mods.ae2ltpp.sourceSet(sourceSets.anvilCraftTest)
+        neoForge.runs.gameTestServer {
+            sourceSet = sourceSets.anvilCraftTest
+            gameDirectory = project.layout.buildDirectory.dir("anvilcraft-gameTestServer").get().asFile
+        }
+    }
+}

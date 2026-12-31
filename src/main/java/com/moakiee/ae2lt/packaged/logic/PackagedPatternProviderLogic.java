@@ -1,7 +1,6 @@
 package com.moakiee.ae2lt.packaged.logic;
 
 import java.lang.ref.WeakReference;
-import java.util.ArrayList;
 import java.util.Collection;
 import java.util.EnumSet;
 import java.util.HashSet;
@@ -36,11 +35,11 @@ import appeng.api.stacks.GenericStack;
 import appeng.api.stacks.KeyCounter;
 
 import com.moakiee.ae2lt.packaged.blockentity.PackagedPatternProviderBlockEntity;
+import com.moakiee.ae2lt.packaged.logic.ProviderLanes.LaneEnv;
 import com.moakiee.ae2lt.packaged.logic.multiblock.AdapterPersistentScope;
-import com.moakiee.ae2lt.packaged.logic.multiblock.MultiblockAdapter;
 import com.moakiee.ae2lt.packaged.logic.multiblock.MultiblockAdapterRegistry;
-import com.moakiee.ae2lt.packaged.logic.multiblock.NeighborMainBlockIndex;
 import com.moakiee.ae2lt.packaged.logic.multiblock.ProviderInternalCraftingAdapter;
+import com.moakiee.ae2lt.packaged.logic.multiblock.anvilcraft.AnvilCraftAdapter;
 import com.moakiee.ae2lt.packaged.logic.multiblock.binding.BatchCopies;
 import com.moakiee.ae2lt.packaged.logic.multiblock.binding.BindingMode;
 import com.moakiee.ae2lt.packaged.logic.multiblock.binding.LaneCandidate;
@@ -71,7 +70,7 @@ public class PackagedPatternProviderLogic extends StablePatternProviderLogic
 
     private static final int AUTO_RETURN_INTERVAL_TICKS = 20;
 
-    private final NeighborMainBlockIndex neighborIndex;
+    private final ProviderLanes lanes;
     private final DeliveryTracker<GenericStack> outputDelivery = new DeliveryTracker<>(this::deliverOutput);
     private final PatternBindingTable bindingTable = new PatternBindingTable();
     private WeakReference<Collection<?>> bindingRecipeSnapshot = new WeakReference<>(null);
@@ -91,8 +90,8 @@ public class PackagedPatternProviderLogic extends StablePatternProviderLogic
     public PackagedPatternProviderLogic(IManagedGridNode mainNode,
                                         PackagedPatternProviderBlockEntity host) {
         super(mainNode, host);
-        this.neighborIndex = new NeighborMainBlockIndex(host.getBlockPos());
-        this.physicalLanes = new PhysicalLaneDispatch(access, neighborIndex);
+        this.lanes = new ProviderLanes(host, this::getValidConnections);
+        this.physicalLanes = new PhysicalLaneDispatch(access, lanes);
     }
 
     public record MachineRecognition(int count, Component names) {
@@ -146,7 +145,7 @@ public class PackagedPatternProviderLogic extends StablePatternProviderLogic
 
     @Override
     public void onNeighborChanged() {
-        neighborIndex.invalidate();
+        lanes.invalidateNeighbors();
         bindingTable.invalidateAll();
         resetScheduling();
         physicalLanes.clearCooldowns();
@@ -259,6 +258,12 @@ public class PackagedPatternProviderLogic extends StablePatternProviderLogic
                 || !(getProviderHost().getLevel() instanceof ServerLevel level)) return maxCraft;
         long tick = level.getGameTime();
         var binding = getOrComputeBinding(level, pattern, tick);
+        // Each AnvilCraft operation commits its own charge or random outcome.
+        for (var candidate : binding.candidates()) {
+            if (candidate.adapter() instanceof AnvilCraftAdapter) {
+                return pushPattern(pattern, BatchCopies.copy(oneCopyTemplate)) ? maxCraft - 1 : maxCraft;
+            }
+        }
         var grid = getGridNode().getGrid();
         double oneCopyCost = PatternProviderPowerCost.totalCost(oneCopyTemplate);
         if (!Double.isFinite(oneCopyCost) || oneCopyCost < 0) return maxCraft;
@@ -266,7 +271,7 @@ public class PackagedPatternProviderLogic extends StablePatternProviderLogic
         try {
             for (var candidate : binding.candidates()) {
                 if (remaining <= 0 || pendingBatchInputs.hasPending()) break;
-                var env = resolveLaneEnv(level, candidate);
+                var env = lanes.resolve(level, candidate);
                 if (env == null) continue;
                 boolean virtual = candidate.mode() == BindingMode.VIRTUAL;
                 long accepted = virtual
@@ -284,8 +289,7 @@ public class PackagedPatternProviderLogic extends StablePatternProviderLogic
                 }
             }
         } catch (RuntimeException | LinkageError failure) {
-            // Thunderbolt refunds the entire call if pushBatch throws. Once outputs or physical
-            // inputs are owned here, only the not-yet-accepted copies may go back to the CPU.
+            // Report the exact unaccepted tail even if a callback fails after admission.
             if (remaining < maxCraft) notifyOwnedResources();
             appeng.core.AELog.warn("[ae2ltpp] Batch dispatch stopped after accepting %d copies: %s",
                     maxCraft - remaining, failure);
@@ -527,116 +531,9 @@ public class PackagedPatternProviderLogic extends StablePatternProviderLogic
         if (existing != null) {
             return existing;
         }
-        var fresh = computeBinding(level, pattern, gameTick);
+        var fresh = lanes.bind(level, pattern, gameTick);
         bindingTable.put(pattern, fresh);
         return fresh;
-    }
-
-    private PatternBinding computeBinding(ServerLevel level, IPatternDetails pattern, long gameTick) {
-        var candidates = new ArrayList<LaneCandidate>();
-        var mode = getProviderHost().getProviderMode();
-        var installedCard = installedAdapterStack();
-
-        for (var adapter : MultiblockAdapterRegistry.activeAdapters()) {
-            if (!(adapter instanceof ProviderInternalCraftingAdapter internal)
-                    || !PackagedCoreDispatch.canBind(adapter, level, getProviderHost().getBlockPos(), installedCard, null)) continue;
-            var result = adapter.bind(level, getProviderHost().getBlockPos(), pattern);
-            if (result != null && result.mode() == BindingMode.VIRTUAL) {
-                candidates.add(new LaneCandidate(new LaneKey.InternalLane(internal.internalLaneId()),
-                        adapter, result.handle(), result.mode()));
-                // One internal lane for the combined core, even when multiple mods offer this conversion.
-                break;
-            }
-        }
-
-        if (mode == ProviderMode.NORMAL) {
-            for (var face : neighborIndex.adapterFaces(level)) {
-                var adapter = neighborIndex.getAdapter(face);
-                if (adapter == null) {
-                    continue;
-                }
-                var pos = getProviderHost().getBlockPos().relative(face);
-                if (!PackagedCoreDispatch.canBind(adapter, level, pos, installedCard, pattern)) {
-                    continue;
-                }
-                var result = adapter.bind(level, pos, pattern);
-                if (result != null) {
-                    candidates.add(new LaneCandidate(
-                            new LaneKey.FaceLane(face), adapter, result.handle(), result.mode()));
-                }
-            }
-        } else {
-            var server = level.getServer();
-            for (var conn : getValidConnections(level, gameTick)) {
-                var targetLevel = server.getLevel(conn.dimension());
-                if (targetLevel == null || !targetLevel.isLoaded(conn.pos())) {
-                    continue;
-                }
-                // BE may be null for non-tile blocks; each adapter's
-                // recognizesMain must filter for itself.
-                var be = targetLevel.getBlockEntity(conn.pos());
-                var adapter = MultiblockAdapterRegistry.find(targetLevel, conn.pos(), be);
-                if (adapter == null) {
-                    continue;
-                }
-                if (!PackagedCoreDispatch.canBind(adapter, targetLevel, conn.pos(), installedCard, pattern)) {
-                    continue;
-                }
-                var result = adapter.bind(targetLevel, conn.pos(), pattern);
-                if (result != null) {
-                    candidates.add(new LaneCandidate(
-                            new LaneKey.ConnLane(conn), adapter, result.handle(), result.mode()));
-                }
-            }
-        }
-
-        return candidates.isEmpty()
-                ? PatternBinding.unmatched(gameTick)
-                : new PatternBinding(candidates, gameTick);
-    }
-
-    /**
-     * Resolves a {@link LaneCandidate} to its live world position and verifies the
-     * adapter still recognizes the block there. Returns {@code null} when the
-     * binding is stale (block changed / chunk unloaded / wireless target gone).
-     */
-    @Nullable
-    private LaneEnv resolveLaneEnv(ServerLevel providerLevel, LaneCandidate candidate) {
-        var lane = candidate.lane();
-        if (lane instanceof LaneKey.InternalLane internalLane) {
-            if (!(candidate.adapter() instanceof ProviderInternalCraftingAdapter internal)
-                    || !internal.internalLaneId().equals(internalLane.adapterId())
-                    || !PackagedCoreDispatch.canBind(candidate.adapter(), providerLevel,
-                            getProviderHost().getBlockPos(), installedAdapterStack(), null)) return null;
-            return new LaneEnv(providerLevel, getProviderHost().getBlockPos());
-        }
-        if (lane instanceof LaneKey.FaceLane(Direction face)) {
-            var pos = getProviderHost().getBlockPos().relative(face);
-            if (!providerLevel.isLoaded(pos)) {
-                return null;
-            }
-            // BE may be null for plain blocks. Defer the "is this still my
-            // multiblock?" check to recognizesMain, which each adapter
-            // implements with the right BE / BlockState mix.
-            var be = providerLevel.getBlockEntity(pos);
-            if (!candidate.adapter().recognizesMain(providerLevel, pos, be)) {
-                return null;
-            }
-            return new LaneEnv(providerLevel, pos);
-        }
-        if (lane instanceof LaneKey.ConnLane connLane) {
-            var conn = connLane.connection();
-            var targetLevel = providerLevel.getServer().getLevel(conn.dimension());
-            if (targetLevel == null || !targetLevel.isLoaded(conn.pos())) {
-                return null;
-            }
-            var be = targetLevel.getBlockEntity(conn.pos());
-            if (!candidate.adapter().recognizesMain(targetLevel, conn.pos(), be)) {
-                return null;
-            }
-            return new LaneEnv(targetLevel, conn.pos());
-        }
-        return null;
     }
 
     private void pruneStaleLaneState() {
@@ -758,8 +655,6 @@ public class PackagedPatternProviderLogic extends StablePatternProviderLogic
         return ItemStack.EMPTY;
     }
 
-    record LaneEnv(ServerLevel level, BlockPos pos) {}
-
     /** Live host operations for provider-local modules. No world or grid snapshot survives a call. */
     final class DispatchAccess {
         // Shared by all physical destinations, including a routed core.
@@ -780,7 +675,7 @@ public class PackagedPatternProviderLogic extends StablePatternProviderLogic
         }
 
         @Nullable LaneEnv resolve(ServerLevel level, LaneCandidate candidate) {
-            return resolveLaneEnv(level, candidate);
+            return lanes.resolve(level, candidate);
         }
 
         void collect(List<GenericStack> outputs) { insertOutputsToReturnInv(outputs); }

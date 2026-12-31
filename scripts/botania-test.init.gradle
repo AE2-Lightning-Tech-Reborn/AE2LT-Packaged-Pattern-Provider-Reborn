@@ -1,0 +1,26 @@
+// Run once per Botania distribution. Both jars declare the same mod id.
+allprojects {
+    afterEvaluate {
+        configurations.implementation.dependencies.findAll { it.name == 'ae2wtlib_api' }.each { it.transitive = false }
+        configurations.runtimeOnly.dependencies.removeIf { dep ->
+            !(dep.group in ['org.appliedenergistics', 'com.moakiee.thunderbolt', 'top.theillusivec4.curios', 'de.mari_023']
+                || (dep instanceof org.gradle.api.artifacts.FileCollectionDependency
+                    && dep.files.files.any { it.name.startsWith('thunderbolt-') }))
+        }
+        sourceSets.create('botaniaTest') {
+            resources.srcDir 'src/resonantTest/resources'
+            compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
+            runtimeClasspath += output + sourceSets.main.runtimeClasspath
+        }
+        for (property in ['ppBotaniaJar', 'ppPatchouliJar']) {
+            def path = providers.gradleProperty(property).orNull
+            if (path == null || !file(path).isFile()) throw new GradleException("Set -P${property}=/path/to/mod.jar")
+            dependencies.add('botaniaTestRuntimeOnly', files(path))
+        }
+        neoForge.mods.ae2ltpp.sourceSet(sourceSets.botaniaTest)
+        neoForge.runs.gameTestServer {
+            sourceSet = sourceSets.botaniaTest
+            gameDirectory = project.layout.buildDirectory.dir('botania-native/' + file(project.property('ppBotaniaJar')).name).get().asFile
+        }
+    }
+}

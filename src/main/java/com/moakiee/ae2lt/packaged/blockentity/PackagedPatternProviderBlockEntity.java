@@ -84,13 +84,14 @@ public class PackagedPatternProviderBlockEntity extends StablePatternProviderBlo
         }
         var adapter = MultiblockAdapterRegistry.find(serverLevel, pos, serverLevel.getBlockEntity(pos));
         if (adapter == null) return false;
-        var required = adapter.requiredAdapterId(serverLevel, pos);
+        var selected = adapter.forCore(serverLevel, pos, core);
+        var required = selected.requiredAdapterId(serverLevel, pos);
         if (MultiblockAdapterItem.stackCovers(core, required)) return true;
         // Put the core-manufacturing pattern in first, then bind its machine.
         // Binding grants no general access: every dispatch rechecks the core gate.
         return getLogic().getAvailablePatterns().stream().anyMatch(pattern ->
                 PackagedCoreBootstrap.allows(pattern, required)
-                        && adapter.bind(serverLevel, pos, pattern) != null);
+                        && selected.bind(serverLevel, pos, pattern) != null);
     }
 
     @Override

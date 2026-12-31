@@ -248,19 +248,7 @@ public final class BotaniaRecipeLookup {
 
     // ===== Runic Altar =====
 
-    /**
-     * Locates a Rune Altar recipe whose declared outputs &mdash; primary
-     * result <i>plus</i> any catalyst returns &mdash; exactly match the
-     * pattern's outputs. RunicAltarRecipe extends {@code RecipeWithCatalysts}:
-     * the catalysts (e.g. rune_water + rune_winter for envy) are placed in
-     * the altar inventory together with the ingredients, are not consumed
-     * by the craft, and are restored after assembly via
-     * {@code getRemainingItems(input)}. AE2 patterns for such recipes
-     * therefore include the catalysts in the declared outputs list as
-     * one stack of count 1 per catalyst &mdash; a bind that only looked
-     * at the primary output would fail to find the recipe and the player
-     * would see the craft never dispatch.
-     */
+    /** Both implementations return catalysts, but only the snapshot lists them separately. */
     @Nullable
     public static RecipeHolder<?> findRunicAltarByOutput(ServerLevel level, IPatternDetails pattern) {
         var patternOutputs = pattern.getOutputs();
@@ -273,8 +261,8 @@ public final class BotaniaRecipeLookup {
             if (result == null || result.isEmpty()) {
                 continue;
             }
-            var catalysts = BotaniaReflection.recipeCatalysts(recipe);
-            if (validatePatternRunicOutputs(pattern, result, catalysts)) {
+            var catalysts = BotaniaReflection.altarReturns(recipe);
+            if (catalysts != null && validatePatternRunicOutputs(pattern, result, catalysts)) {
                 return holder;
             }
         }
@@ -442,7 +430,7 @@ public final class BotaniaRecipeLookup {
     // ===== Recipe-specific scalar getters =====
 
     public static int manaInfusionCost(Object recipe) {
-        return BotaniaReflection.invokeRecipeIntMethod(recipe, "getManaToConsume", 0);
+        return BotaniaReflection.invokeRecipeIntMethod(recipe, "getManaToConsume", -1);
     }
 
     public static int runicAltarManaCost(Object recipe) {

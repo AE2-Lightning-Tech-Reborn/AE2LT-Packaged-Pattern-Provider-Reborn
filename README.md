@@ -160,7 +160,7 @@ Integration code currently exists for:
 - Occultism
 - Mekanism More Machines
 - Malum
-- Botania
+- Botania 455-SNAPSHOT and Botania Revived 3.0.2 / 3.0.7
 - Farmer's Delight Cooking Pot and Avaritia's Delight Extreme Cooking Pot: native slot routing, serving vessels and output return; see [cooking pot compatibility](docs/DELIGHT_COMPATIBILITY.zh-CN.md).
 - Nature's Aura 41.10: Natural Altar, Ritual of the Forest and Offering Table
 - Astral Sorcery 1.21.1 development branch: four crafting altar tiers and Starlight Infuser

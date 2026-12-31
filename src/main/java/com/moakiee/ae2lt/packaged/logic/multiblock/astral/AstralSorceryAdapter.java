@@ -154,6 +154,9 @@ public class AstralSorceryAdapter implements MultiblockAdapter {
                         AstralAccess.call(tile, "startCrafting", new Class<?>[]{Level.class, RecipeHolder.class},
                                 level, candidate.holder());
                     }
+                    if (AstralAccess.active(tile).isPresent()) {
+                        NativeCraftOutputs.begin(level, tile, scope, pattern, emitter());
+                    }
                 });
             }
             return null;
@@ -173,12 +176,11 @@ public class AstralSorceryAdapter implements MultiblockAdapter {
             var tile = level.getBlockEntity(pos);
             if (!scope.hasFlag(pos, OWNED) || !recognizesMain(level, pos, tile)
                     || AstralAccess.active(tile).isPresent()) return List.of();
-            outputs.addAll(DroppedItemDispatch.collectOutputs(level,
-                    // Higher altars can push their native drops sideways out of the central block.
-                    // Use the altar's seven-block capture footprint, still gated by paid ownership.
-                    new AABB(-3, 0, -3, 4, 3, 4).move(pos), filter, entity ->
-                            !entity.getPersistentData().getBoolean(INPUT_ENTITY)
-                            && entity.getClass() == ItemEntity.class));
+            outputs.addAll(NativeCraftOutputs.collect(level, pos, scope, emitter(), () -> true,
+                    () -> DroppedItemDispatch.collectOutputs(level,
+                            new AABB(-3, 0, -3, 4, 3, 4).move(pos), filter, entity ->
+                                    !entity.getPersistentData().getBoolean(INPUT_ENTITY)
+                                    && entity.getClass() == ItemEntity.class)));
             if (outputs.isEmpty()) {
                 // An interrupted recipe retains its physical inputs for manual recovery/restart.
                 // If the player emptied it, release ownership instead of scavenging the next manual craft.
@@ -206,6 +208,10 @@ public class AstralSorceryAdapter implements MultiblockAdapter {
     private void clearOwnership(AdapterPersistentScope scope, BlockPos pos) {
         scope.clearFlag(pos, OWNED);
         for (int slot = 0; slot < (altar ? 34 : 1); slot++) scope.clearFlag(pos, SLOT + slot);
+    }
+
+    private NativeCraftOutputs.Emitter emitter() {
+        return altar ? NativeCraftOutputs.Emitter.ASTRAL_ALTAR : NativeCraftOutputs.Emitter.ASTRAL_INFUSER;
     }
 
     private boolean current(ServerLevel level, AstralRecipeBinding.Candidate candidate) {

@@ -1,4 +1,8 @@
 {
+  "block.ae2ltpp.giant_core_blank": "Giant Anvil Core Blank",
+  "item.ae2ltpp.anvilcraft_workstation_packaged_core": "AnvilCraft Workstation Packaged Core",
+  "item.ae2ltpp.anvilcraft_hammer_packaged_core": "Anvil Hammer Packaged Core",
+  "item.ae2ltpp.anvilcraft_giant_packaged_core": "Giant Anvil Packaged Core",
   "item.ae2ltpp.ad_extreme_cooking_pot_packaged_core": "Extreme Cooking Pot Packaged Core",
   "item.ae2ltpp.fd_cooking_pot_packaged_core": "Cooking Pot Packaged Core",
   "item.ae2ltpp.naturesaura_altar_packaged_core": "Natural Altar Packaged Core",
@@ -113,6 +117,8 @@
   "ae2ltpp.jei.maid.title": "Packaged Maid Altar",
   "ae2ltpp.jei.maid.help": "Each power point item yields 0.6 P. Requires a complete altar.",
   "item.ae2ltpp.apothic_infusion_packaged_core": "Raven Infusion Packaged Core",
+  "ae2ltpp.jei.royal_smithing.title": "Royal Smithing",
+  "ae2ltpp.jei.royal_smithing.help": "Royal keeps the template. Transcendence has it built in.",
   "ae2ltpp.jei.raven.title": "Packaged Raven Infusion",
   "ae2ltpp.jei.raven.help": "Raven table only. %s mB XP + 3 lapis. Pattern, table, then ME supply the cost.",
   "ae2ltpp.jei.maid.crafting_help": "Consumes the pattern items and P. A fully formed altar is required.",

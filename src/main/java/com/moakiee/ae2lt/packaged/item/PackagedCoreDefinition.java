@@ -76,10 +76,21 @@ public record PackagedCoreDefinition(
             core("fa_black_hole_packaged_core", "forbidden_arcanus", "dark_matter"),
             core("resonant_packaged_core", "ae2cs", "resonating_pattern_provider"),
             core("fd_cooking_pot_packaged_core", "farmersdelight", "cooking_pot"),
-            core("ad_extreme_cooking_pot_packaged_core", "avaritia_delight", "extreme_cooking_pot"));
+            core("ad_extreme_cooking_pot_packaged_core", "avaritia_delight", "extreme_cooking_pot"),
+            core("anvilcraft_workstation_packaged_core", "anvilcraft", "royal_smithing_table"),
+            core("anvilcraft_hammer_packaged_core", "anvilcraft", "transcendence_anvil_hammer"),
+            core("anvilcraft_giant_packaged_core", "anvilcraft", "giant_anvil"));
 
     public static List<PackagedCoreDefinition> all() {
         return ALL;
+    }
+
+    public static List<PackagedCoreDefinition> registered() {
+        return Registered.CORES;
+    }
+
+    private static final class Registered {
+        static final List<PackagedCoreDefinition> CORES = ALL.stream().filter(core -> core.runtimeItem() != null).toList();
     }
 
     public static List<PackagedCoreDefinition> visibleWhen(Predicate<String> isModLoaded) {
@@ -140,6 +151,9 @@ public record PackagedCoreDefinition(
             case "resonant_packaged_core" -> PPItems.RESONANT_ADAPTER;
             case "fd_cooking_pot_packaged_core" -> PPItems.FD_COOKING_POT_ADAPTER;
             case "ad_extreme_cooking_pot_packaged_core" -> PPItems.AD_COOKING_POT_ADAPTER;
+            case "anvilcraft_workstation_packaged_core" -> PPItems.ANVILCRAFT_WORKSTATION;
+            case "anvilcraft_hammer_packaged_core" -> PPItems.ANVILCRAFT_HAMMER;
+            case "anvilcraft_giant_packaged_core" -> PPItems.ANVILCRAFT_GIANT;
             default -> throw new IllegalStateException("Unknown packaged core item id: " + itemId);
         };
     }

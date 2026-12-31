@@ -13,9 +13,15 @@
     "NaturesAuraOfferingMixin",
     "NaturesAuraTreeRitualMixin",
     "ArsRitualBrazierMixin",
-    "ArsScribesMixin"
+    "ArsScribesMixin",
+    "AnvilCraftCoreStructureMixin",
+    "AnvilCraftSmithingMixin"
   ],
-  "client": ["client.CraftConfirmScreenAccessor", "client.CoreConfirmationRenderMixin"],
+  "client": [
+    "client.CraftConfirmScreenAccessor",
+    "client.CoreConfirmationRenderMixin",
+    "client.AnvilCraftGiantCoreJeiMixin"
+  ],
   "injectors": {
     "defaultRequire": 1
   }

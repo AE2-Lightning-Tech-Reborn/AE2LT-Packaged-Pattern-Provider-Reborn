@@ -1,4 +1,8 @@
 {
+  "block.ae2ltpp.giant_core_blank": "巨型铁砧核心坯块",
+  "item.ae2ltpp.anvilcraft_workstation_packaged_core": "铁砧工艺工作站封包核心",
+  "item.ae2ltpp.anvilcraft_hammer_packaged_core": "铁砧砸击封包核心",
+  "item.ae2ltpp.anvilcraft_giant_packaged_core": "巨型铁砧封包核心",
   "item.ae2ltpp.ad_extreme_cooking_pot_packaged_core": "终极烹饪锅封包核心",
   "item.ae2ltpp.fd_cooking_pot_packaged_core": "烹饪锅封包核心",
   "item.ae2ltpp.naturesaura_altar_packaged_core": "自然祭坛封包核心",
@@ -114,6 +118,8 @@
   "ae2ltpp.jei.maid.title": "女仆祭坛封包",
   "ae2ltpp.jei.maid.help": "每个 P 点物品转换为 0.6 P；祭坛仍需完整搭建。",
   "item.ae2ltpp.apothic_infusion_packaged_core": "渡鸦灌注封包核心",
+  "ae2ltpp.jei.royal_smithing.title": "皇家锻造",
+  "ae2ltpp.jei.royal_smithing.help": "皇家锻造台保留模板，超限锻造台可选用内置模板。",
   "ae2ltpp.jei.raven.title": "渡鸦灌注封包",
   "ae2ltpp.jei.raven.help": "仅限渡鸦附魔台。消耗 %s mB 经验和 3 个青金石，依次从样板、台内、ME 网络扣除。",
   "ae2ltpp.jei.maid.crafting_help": "消耗样板中的物品与 P 点，祭坛仍需完整搭建。",

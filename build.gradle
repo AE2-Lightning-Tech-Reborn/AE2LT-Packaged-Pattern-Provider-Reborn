@@ -159,7 +159,21 @@ neoForge {
 sourceSets.main.resources { srcDir 'src/generated/resources' }
 
 
+// Compile against the same AnvilLib modules shipped inside AnvilCraft. Neither mod is bundled.
+configurations { anvilCraftApi { transitive = false } }
+def anvilCraftJar = providers.gradleProperty("ppAnvilCraftJar").orNull
+def anvilApi = configurations.anvilCraftApi
+def anvilLibDir = layout.buildDirectory.dir("anvilcraft-api")
+def extractAnvilLib = tasks.register("extractAnvilLib", Sync) {
+    from(provider { zipTree(anvilApi.singleFile).matching { include 'META-INF/jarjar/anvillib-*.jar' }
+            .files.collect { zipTree(it) } })
+    include 'META-INF/jarjar/*.jar'
+    into anvilLibDir
+}
 dependencies {
+    anvilCraftApi(anvilCraftJar ? files(anvilCraftJar) : "maven.modrinth:anvilcraft:lD0A4Phq")
+    compileOnly files(anvilApi)
+    compileOnly files(anvilLibDir.map { it.asFileTree.matching { include '**/*.jar' } }).builtBy(extractAnvilLib)
     implementation "curse.maven:applied-energistics-2-223794:7027323"
     implementation "de.mari_023:ae2wtlib_api:${ae2wtlib_version}"
     compileOnly "top.theillusivec4.curios:curios-neoforge:${curios_version}:api"

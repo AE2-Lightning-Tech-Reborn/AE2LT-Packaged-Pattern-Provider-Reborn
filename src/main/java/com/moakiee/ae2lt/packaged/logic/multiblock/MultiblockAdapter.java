@@ -20,6 +20,11 @@ import com.moakiee.ae2lt.packaged.logic.multiblock.binding.BindingResult;
 
 public interface MultiblockAdapter {
 
+    /** A shared block may have different operations depending on the installed core. */
+    default MultiblockAdapter forCore(ServerLevel level, BlockPos pos, net.minecraft.world.item.ItemStack core) {
+        return this;
+    }
+
     /** Smaller value matches first. */
     int priority();
 

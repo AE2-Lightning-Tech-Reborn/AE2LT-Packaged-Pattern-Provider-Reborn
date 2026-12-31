@@ -43,6 +43,19 @@ class PackagedCoreRecipeCostTest {
             for (var file : files.filter(p -> p.toString().endsWith(".json")).toList()) {
                 var name = file.getFileName().toString().replace("_packaged_core.json", "");
                 if (PREVIOUS.containsKey(name)) continue;
+                if (name.equals("anvilcraft_giant")) {
+                    var stages = read(file).getAsJsonObject().getAsJsonArray("definitions");
+                    assertEquals(3, stages.size());
+                    var blocks = java.util.List.of("ae2ltpp:giant_core_blank", "anvilcraft:giant_anvil", "anvilcraft:acceleration_ring");
+                    for (int i = 0; i < blocks.size(); i++) {
+                        assertEquals(blocks.get(i), stages.get(i).getAsJsonObject().getAsJsonObject("mapping")
+                                .getAsJsonObject("0").get("blocks").getAsString());
+                    }
+                    // The placeable blank is the first step's basic core cost.
+                    assertEquals(Set.of("ae2ltpp:basic_packaged_core"),
+                            coreInputs(read(DATA.resolve("recipe/packaged_core/giant_core_blank.json"))));
+                    continue;
+                }
                 // Raven's fixed-cost recipe is checked against native runtime inputs in NativeGameTests.
                 if (name.equals("apothic_infusion")) continue;
                 assertEquals(Set.of("ae2ltpp:basic_packaged_core"), coreInputs(read(file)), name);
@@ -50,6 +63,25 @@ class PackagedCoreRecipeCostTest {
         }
         assertEquals(Set.of("ae2ltpp:basic_packaged_core"), coreInputs(read(DATA.resolve(
                 "forbidden_arcanus/hephaestus_forge/ritual/fa_hephaestus_forge_packaged_core.json"))));
+    }
+
+    @Test
+    void anvilCraftCoresUseTheirOwnMachinesAndMaterials() throws IOException {
+        var dir = DATA.resolve("recipe/packaged_core");
+        var smithing = read(dir.resolve("anvilcraft_workstation_packaged_core.json")).getAsJsonObject();
+        assertEquals("ae2ltpp:royal_smithing", smithing.get("type").getAsString());
+        assertEquals("anvilcraft:royal_steel_upgrade_smithing_template", smithing.getAsJsonObject("template").get("item").getAsString());
+        assertEquals("ae2ltpp:basic_packaged_core", smithing.getAsJsonObject("base").get("item").getAsString());
+        assertEquals("anvilcraft:royal_steel_block", smithing.getAsJsonObject("addition").get("item").getAsString());
+        var warp = read(dir.resolve("anvilcraft_hammer_packaged_core.json")).getAsJsonObject();
+        assertEquals("anvilcraft:time_warp", warp.get("type").getAsString());
+        var inputs = warp.getAsJsonArray("ingredients");
+        assertEquals(2, inputs.size());
+        assertEquals(Set.of("anvilcraft:transcendence_anvil_hammer", "ae2ltpp:basic_packaged_core"),
+                Set.of(inputs.get(0).getAsJsonObject().get("items").getAsString(),
+                        inputs.get(1).getAsJsonObject().get("items").getAsString()));
+        assertEquals("anvilcraft:4d_multiblock", read(dir.resolve("anvilcraft_giant_packaged_core.json"))
+                .getAsJsonObject().get("type").getAsString());
     }
 
     private static JsonElement read(Path file) throws IOException {
@@ -67,10 +99,10 @@ class PackagedCoreRecipeCostTest {
             json.getAsJsonArray().forEach(value -> collectInputs(value, cores));
         } else if (json.isJsonObject()) {
             for (var entry : json.getAsJsonObject().entrySet()) {
-                if (Set.of("result", "output", "outputs").contains(entry.getKey())) continue;
+                if (Set.of("result", "results", "output", "outputs").contains(entry.getKey())) continue;
                 var value = entry.getValue();
                 if (value.isJsonPrimitive() && value.getAsJsonPrimitive().isString()
-                        && (entry.getKey().equals("item") || entry.getKey().equals("id"))
+                        && Set.of("item", "items", "id").contains(entry.getKey())
                         && value.getAsString().startsWith("ae2ltpp:") && value.getAsString().endsWith("_packaged_core")) {
                     cores.add(value.getAsString());
                 } else collectInputs(value, cores);

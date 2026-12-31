@@ -236,6 +236,21 @@ public final class PPItems {
             registerPackagedCore("ad_extreme_cooking_pot_packaged_core", AdapterIds.AD_COOKING_POT,
                     Set.of(AdapterIds.FD_COOKING_POT, AdapterIds.AD_COOKING_POT));
 
+    public static final DeferredItem<MultiblockAdapterItem> ANVILCRAFT_WORKSTATION =
+            net.neoforged.fml.ModList.get().isLoaded("anvilcraft")
+                    ? registerPackagedCore("anvilcraft_workstation_packaged_core", AdapterIds.ANVILCRAFT_WORKSTATION, Set.of(AdapterIds.ANVILCRAFT_WORKSTATION))
+                    : null;
+
+    public static final DeferredItem<MultiblockAdapterItem> ANVILCRAFT_HAMMER =
+            net.neoforged.fml.ModList.get().isLoaded("anvilcraft")
+                    ? registerPackagedCore("anvilcraft_hammer_packaged_core", AdapterIds.ANVILCRAFT_HAMMER, Set.of(AdapterIds.ANVILCRAFT_HAMMER))
+                    : null;
+
+    public static final DeferredItem<MultiblockAdapterItem> ANVILCRAFT_GIANT =
+            net.neoforged.fml.ModList.get().isLoaded("anvilcraft")
+                    ? registerPackagedCore("anvilcraft_giant_packaged_core", AdapterIds.ANVILCRAFT_GIANT, Set.of(AdapterIds.ANVILCRAFT_GIANT))
+                    : null;
+
     // ===== Crafting intermediates =====
 
     /** Generic crafting base for the per-machine packaged cores. */

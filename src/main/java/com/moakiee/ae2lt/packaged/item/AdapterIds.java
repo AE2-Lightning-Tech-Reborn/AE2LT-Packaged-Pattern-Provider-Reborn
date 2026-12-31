@@ -131,6 +131,12 @@ public final class AdapterIds {
     public static final ResourceLocation FD_COOKING_POT = id("farmersdelight/cooking_packaged_core");
     public static final ResourceLocation AD_COOKING_POT = id("avaritia_delight/extreme_cooking_packaged_core");
 
+    public static final ResourceLocation ANVILCRAFT_WORKSTATION = id("anvilcraft/workstation_packaged_core");
+
+    public static final ResourceLocation ANVILCRAFT_HAMMER = id("anvilcraft/hammer_packaged_core");
+
+    public static final ResourceLocation ANVILCRAFT_GIANT = id("anvilcraft/giant_packaged_core");
+
     private static ResourceLocation id(String path) {
         return ResourceLocation.fromNamespaceAndPath(AE2LTPackagedProvider.MODID, path);
     }
