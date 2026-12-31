@@ -8,9 +8,10 @@ import org.jetbrains.annotations.Nullable;
 import appeng.api.crafting.IPatternDetails;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.block.Block;
 
 import com.moakiee.ae2lt.packaged.blockentity.PackagedPatternProviderBlockEntity;
+import com.moakiee.ae2lt.packaged.logic.multiblock.BindingSpecAware;
 import com.moakiee.ae2lt.packaged.logic.multiblock.MultiblockAdapter;
 import com.moakiee.ae2lt.packaged.logic.multiblock.MultiblockAdapterRegistry;
 import com.moakiee.ae2lt.packaged.logic.multiblock.NeighborMainBlockIndex;
@@ -71,8 +72,15 @@ final class ProviderLanes {
         }
     }
 
+    enum Resolution {
+        VALID,
+        UNAVAILABLE,
+        STALE
+    }
+
     PatternBinding bind(ServerLevel level, IPatternDetails pattern, long tick) {
         var candidates = new ArrayList<LaneCandidate>();
+        var boundBlocks = new ArrayList<Block>();
         var installed = host.getInstalledAdapterStack();
         for (var adapter : MultiblockAdapterRegistry.activeAdapters()) {
             if (!(adapter instanceof ProviderInternalCraftingAdapter internal)
@@ -81,6 +89,7 @@ final class ProviderLanes {
             if (result != null && result.mode() == BindingMode.VIRTUAL) {
                 candidates.add(new LaneCandidate(new LaneKey.InternalLane(internal.internalLaneId()),
                         adapter, result.handle(), result.mode()));
+                boundBlocks.add(null);
                 // One combined-core lane even when multiple mods offer this conversion.
                 break;
             }
@@ -90,10 +99,62 @@ final class ProviderLanes {
             var adapter = machine.forCore(world, pos, installed);
             if (!PackagedCoreDispatch.canBind(adapter, world, pos, installed, pattern)) return true;
             var result = adapter.bind(world, pos, pattern);
-            if (result != null) candidates.add(new LaneCandidate(lane, adapter, result.handle(), result.mode()));
+            if (result != null) {
+                candidates.add(new LaneCandidate(lane, adapter, result.handle(), result.mode()));
+                var state = world.getBlockState(pos);
+                boundBlocks.add(state != null ? state.getBlock() : null);
+            }
             return true;
         });
-        return candidates.isEmpty() ? PatternBinding.unmatched(tick) : new PatternBinding(candidates, tick);
+        return candidates.isEmpty() ? PatternBinding.unmatched(tick) : new PatternBinding(candidates, tick, boundBlocks);
+    }
+
+    /**
+     * Checks whether any cached candidate in {@code binding} has undergone a structural/spec
+     * change (such as an in-place wireless target replacement). Unloaded chunks return
+     * {@link Resolution#UNAVAILABLE} and never trigger invalidation or rebinding.
+     */
+    boolean hasStaleCandidate(ServerLevel providerLevel, PatternBinding binding) {
+        var candidates = binding.candidates();
+        for (int i = 0; i < candidates.size(); i++) {
+            if (checkCandidate(providerLevel, candidates.get(i), binding.boundBlock(i)) == Resolution.STALE) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    Resolution checkCandidate(ServerLevel providerLevel, LaneCandidate candidate, @Nullable Block expectedBlock) {
+        var lane = candidate.lane();
+        var pos = lane.position(host.getBlockPos());
+        if (lane instanceof LaneKey.InternalLane internalLane) {
+            if (!(candidate.adapter() instanceof ProviderInternalCraftingAdapter internal)
+                    || !internal.internalLaneId().equals(internalLane.adapterId())
+                    || !PackagedCoreDispatch.canBind(candidate.adapter(), providerLevel, pos, host.getInstalledAdapterStack(), null)) {
+                return Resolution.STALE;
+            }
+            return Resolution.VALID;
+        }
+        var level = lane.isLocal() ? providerLevel
+                : providerLevel.getServer().getLevel(lane.dimension(providerLevel.dimension()));
+        if (level == null || !level.isLoaded(pos)) {
+            return Resolution.UNAVAILABLE;
+        }
+        if (expectedBlock != null) {
+            var state = level.getBlockState(pos);
+            if (state == null || state.getBlock() != expectedBlock) {
+                return Resolution.STALE;
+            }
+        }
+        var be = level.getBlockEntity(pos);
+        if (!candidate.adapter().recognizesMain(level, pos, be)) {
+            return Resolution.STALE;
+        }
+        if (candidate.adapter() instanceof BindingSpecAware specAware
+                && !specAware.matchesBindingSpec(level, pos, be, candidate.handle())) {
+            return Resolution.STALE;
+        }
+        return Resolution.VALID;
     }
 
     /** A cached binding never authorizes a push into a replaced block or unloaded chunk. */
@@ -111,8 +172,13 @@ final class ProviderLanes {
         }
         var level = lane.isLocal() ? providerLevel
                 : providerLevel.getServer().getLevel(lane.dimension(providerLevel.dimension()));
-        if (level == null || !level.isLoaded(pos)
-                || !candidate.adapter().recognizesMain(level, pos, level.getBlockEntity(pos))) return null;
+        if (level == null || !level.isLoaded(pos)) return null;
+        var be = level.getBlockEntity(pos);
+        if (!candidate.adapter().recognizesMain(level, pos, be)) return null;
+        if (candidate.adapter() instanceof BindingSpecAware specAware
+                && !specAware.matchesBindingSpec(level, pos, be, candidate.handle())) {
+            return null;
+        }
         return new LaneEnv(level, pos);
     }
 }

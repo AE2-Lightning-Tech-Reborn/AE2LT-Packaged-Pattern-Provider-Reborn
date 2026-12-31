@@ -51,7 +51,8 @@ import com.moakiee.ae2lt.packaged.logic.multiblock.mekmm.MekmmMachineSpec.PortTy
  * user only needs one item in the provider regardless of which large machine
  * sits in front of it.
  */
-public final class MekanismMoreMachinesAdapter implements InputBatchCraftingAdapter, ControllerRouting {
+public final class MekanismMoreMachinesAdapter implements InputBatchCraftingAdapter, ControllerRouting,
+        com.moakiee.ae2lt.packaged.logic.multiblock.BindingSpecAware {
 
     @Override
     public ResourceLocation batchAdapterId() { return AdapterIds.MEKMM; }
@@ -92,6 +93,14 @@ public final class MekanismMoreMachinesAdapter implements InputBatchCraftingAdap
     public boolean recognizesMain(ServerLevel level, BlockPos pos, BlockEntity be) {
         if (be == null || !MekReflection.isModLoaded()) return false;
         return findSpec(level, be) != null;
+    }
+
+    @Override
+    public boolean matchesBindingSpec(ServerLevel level, BlockPos mainPos,
+                                      @Nullable BlockEntity be, Object handle) {
+        return handle instanceof MekRecipeBinding binding
+                && be != null
+                && binding.spec().equals(findSpec(level, be));
     }
 
     /**

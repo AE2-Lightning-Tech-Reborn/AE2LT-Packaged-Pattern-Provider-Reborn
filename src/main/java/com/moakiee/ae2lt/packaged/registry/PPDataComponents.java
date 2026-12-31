@@ -1,6 +1,7 @@
 package com.moakiee.ae2lt.packaged.registry;
 
 import com.moakiee.ae2lt.packaged.AE2LTPackagedProvider;
+import com.moakiee.ae2lt.packaged.item.OverflowContents;
 import com.moakiee.ae2lt.packaged.logic.resonant.ResonantLayout;
 import net.minecraft.core.component.DataComponentType;
 import net.minecraft.core.registries.Registries;
@@ -15,6 +16,11 @@ public final class PPDataComponents {
             COMPONENTS.register("resonant_layout", () -> DataComponentType.<ResonantLayout>builder()
                     .persistent(ResonantLayout.CODEC)
                     .networkSynchronized(ByteBufCodecs.fromCodecWithRegistries(ResonantLayout.CODEC))
+                    .build());
+    public static final DeferredHolder<DataComponentType<?>, DataComponentType<OverflowContents>> OVERFLOW_CONTENTS =
+            COMPONENTS.register("overflow_contents", () -> DataComponentType.<OverflowContents>builder()
+                    .persistent(OverflowContents.CODEC)
+                    .networkSynchronized(OverflowContents.STREAM_CODEC)
                     .build());
 
     private PPDataComponents() {}

@@ -62,7 +62,8 @@ final class VirtualLaneDispatch {
     }
 
     // Ordinary virtual patterns still accept one craft, but cannot scale a template.
-    long capacity(LaneCandidate candidate, long tick) {
+    long capacity(ServerLevel level, LaneCandidate candidate, long tick) {
+        if (access.resolve(level, candidate) == null) return 0;
         if (!(candidate.adapter() instanceof LinearVirtualCraftingAdapter)) return -1;
         return candidate.adapter() instanceof UnboundedVirtualCraftingAdapter
                 ? Long.MAX_VALUE : limiter.remaining(candidate.lane(), tick);

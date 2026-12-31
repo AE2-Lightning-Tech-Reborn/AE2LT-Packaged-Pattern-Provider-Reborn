@@ -3,6 +3,7 @@ package com.moakiee.ae2lt.packaged.logic.multiblock.binding;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.function.Consumer;
 import java.util.function.ToLongFunction;
 import appeng.api.stacks.GenericStack;
 import com.moakiee.ae2lt.packaged.logic.multiblock.DispatchPlan;
@@ -14,6 +15,7 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.resources.ResourceLocation;
+import org.jetbrains.annotations.Nullable;
 
 /** One accepted physical batch. Every undelivered port input remains owned by PP until inserted. */
 public final class PendingBatchInputs {
@@ -31,8 +33,20 @@ public final class PendingBatchInputs {
 
     private record Port(ResourceLocation dimension, BlockPos pos) {}
 
+    private static final class InFlight {
+        final Delivery delivery;
+        boolean retired;
+        @Nullable Consumer<GenericStack> deferredSettlement;
+
+        InFlight(Delivery delivery) {
+            this.delivery = delivery;
+        }
+    }
+
     private List<Delivery> pending = new ArrayList<>();
     private boolean delivering;
+    @Nullable
+    private InFlight inFlight;
 
     /** Only independent, single-input ports are safe to probe together without a shadow inventory. */
     public static List<Delivery> prepare(DispatchPlan plan, InputBatchCraftingAdapter adapter) {
@@ -113,10 +127,12 @@ public final class PendingBatchInputs {
 
     private void deliverPending(ToLongFunction<Delivery> sink) {
         var batch = pending;
-        var iterator = batch.listIterator();
-        while (iterator.hasNext()) {
-            var delivery = iterator.next();
+        int index = 0;
+        while (index < batch.size()) {
+            var delivery = batch.remove(index);
             long amount = delivery.stack().amount();
+            var flight = new InFlight(delivery);
+            inFlight = flight;
             long accepted;
             try {
                 accepted = sink.applyAsLong(delivery);
@@ -125,18 +141,29 @@ public final class PendingBatchInputs {
                 }
             } catch (RuntimeException | LinkageError failure) {
                 // The attempted input may already be in the machine. Never replay it or
-                // include it in drops/persistence as a known undelivered input. Unvisited
-                // deliveries remain pending, as do earlier confirmed partial receipts.
-                iterator.remove();
+                // include it in drops, persistence or deferred removal settlement as a
+                // known undelivered input. Unvisited deliveries remain pending unless
+                // already drained or cleared.
                 LOG.error("Batch input ownership is unknown at {} for {} x{}; removed from automatic retry and refund",
                         delivery.pos(), delivery.stack().what(), amount, failure);
                 throw failure;
+            } finally {
+                if (inFlight == flight) inFlight = null;
+            }
+            long remainder = amount - accepted;
+            if (flight.deferredSettlement != null) {
+                if (remainder > 0) {
+                    flight.deferredSettlement.accept(new GenericStack(delivery.stack().what(), remainder));
+                }
+                return;
             }
             // A callback can clear the provider or load another batch. Its new inputs
             // have no relationship to this receipt, even if the deliveries compare equal.
-            if (batch != pending) return;
-            if (accepted == amount) iterator.remove();
-            else if (accepted > 0) iterator.set(delivery.withAmount(amount - accepted));
+            if (flight.retired || batch != pending) return;
+            if (remainder > 0) {
+                batch.add(index, accepted == 0 ? delivery : delivery.withAmount(remainder));
+                index++;
+            }
         }
     }
 
@@ -168,10 +195,27 @@ public final class PendingBatchInputs {
         }
     }
 
+    /**
+     * Atomically claims all known undelivered inputs for removal drops and registers a
+     * one-shot deferred settlement callback for any currently in-flight delivery so its
+     * unaccepted remainder is settled once the receipt returns.
+     */
+    public List<Delivery> drainForRemoval(Consumer<GenericStack> deferredSettlement) {
+        var known = pending.isEmpty() ? List.<Delivery>of() : List.copyOf(pending);
+        if (delivering) pending = new ArrayList<>();
+        else pending.clear();
+        if (inFlight != null && !inFlight.retired && inFlight.deferredSettlement == null) {
+            inFlight.deferredSettlement = deferredSettlement;
+            inFlight.retired = true;
+        }
+        return known;
+    }
+
     public List<Delivery> snapshot() { return List.copyOf(pending); }
-    public boolean hasPending() { return !pending.isEmpty(); }
+    public boolean hasPending() { return !pending.isEmpty() || (inFlight != null && !inFlight.retired); }
     public void clear() {
-        // Retire the in-flight iterator without invalidating its exception path.
+        // Retire the in-flight pass without discarding a removal settlement already attached.
+        if (inFlight != null) inFlight.retired = true;
         if (delivering) pending = new ArrayList<>();
         else pending.clear();
     }

@@ -192,4 +192,93 @@ public class PendingBatchInputsTest {
         }
         assertEquals(2, ports.getFirst().stack().amount());
     }
+
+    @Test
+    void inFlightDeliveryIsExcludedFromSnapshotDuringCallback() {
+        var queue = new PendingBatchInputs();
+        var first = delivery(9, 0);
+        var second = delivery(5, 1);
+        queue.adopt(List.of(first, second));
+        var seenDuringCallback = new java.util.ArrayList<PendingBatchInputs.Delivery>();
+        queue.deliver(d -> {
+            if (d.pos().getX() == 0) {
+                seenDuringCallback.addAll(queue.snapshot());
+                return 4;
+            }
+            return 0;
+        });
+        assertEquals(List.of(second), seenDuringCallback,
+                "in-flight delivery must be separated from refundable snapshot until receipt returns");
+        assertEquals(List.of(first.withAmount(5), second), queue.snapshot());
+    }
+
+    @Test
+    void removalDuringReceiptSettlesOnlyUnacceptedRemainderOnceAcrossAllReceipts() {
+        for (long accepted : new long[]{9, 4, 0}) {
+            var queue = new PendingBatchInputs();
+            var first = delivery(9, 0);
+            var second = delivery(5, 1);
+            var third = delivery(3, 2);
+            queue.adopt(List.of(first, second, third));
+            var immediateDrops = new java.util.ArrayList<PendingBatchInputs.Delivery>();
+            var deferredDrops = new java.util.ArrayList<GenericStack>();
+            var visitedPorts = new java.util.ArrayList<Integer>();
+            queue.deliver(d -> {
+                visitedPorts.add(d.pos().getX());
+                immediateDrops.addAll(queue.drainForRemoval(deferredDrops::add));
+                // Repeated removal drain or clearContent must not duplicate or cancel deferred settlement.
+                assertTrue(queue.drainForRemoval(deferredDrops::add).isEmpty());
+                queue.clear();
+                return accepted;
+            });
+            assertEquals(List.of(0), visitedPorts, "unvisited ports already drained for removal must not be visited");
+            assertEquals(List.of(second, third), immediateDrops, "unvisited ports must each be refunded once");
+            long deferredTotal = deferredDrops.stream().mapToLong(GenericStack::amount).sum();
+            assertEquals(9 - accepted, deferredTotal,
+                    "deferred settlement must refund exactly unaccepted remainder for accepted=" + accepted);
+            assertEquals(9, accepted + deferredTotal);
+            assertFalse(queue.hasPending());
+            assertTrue(queue.snapshot().isEmpty());
+        }
+    }
+
+    @Test
+    void removalDuringUnknownReceiptNeverRefundsInFlightInput() {
+        for (boolean throwFailure : new boolean[]{true, false}) {
+            var queue = new PendingBatchInputs();
+            var first = delivery(9, 0);
+            var second = delivery(5, 1);
+            queue.adopt(List.of(first, second));
+            var immediateDrops = new java.util.ArrayList<PendingBatchInputs.Delivery>();
+            var deferredDrops = new java.util.ArrayList<GenericStack>();
+            assertThrows(IllegalStateException.class, () -> queue.deliver(d -> {
+                immediateDrops.addAll(queue.drainForRemoval(deferredDrops::add));
+                if (throwFailure) throw new IllegalStateException("unknown delivery state");
+                return 10; // invalid receipt
+            }));
+            assertEquals(List.of(second), immediateDrops);
+            assertTrue(deferredDrops.isEmpty(), "unknown receipt must not be refunded into removal settlement");
+            assertFalse(queue.hasPending());
+            assertTrue(queue.snapshot().isEmpty());
+        }
+    }
+
+    @Test
+    void removalAfterQueueReplacementDuringCallbackOnlyDrainsReplacement() {
+        var queue = new PendingBatchInputs();
+        var oldFirst = delivery(9, 0);
+        var replacement = delivery(6, 1);
+        queue.adopt(List.of(oldFirst));
+        var immediateDrops = new java.util.ArrayList<PendingBatchInputs.Delivery>();
+        var deferredDrops = new java.util.ArrayList<GenericStack>();
+        queue.deliver(d -> {
+            queue.clear();
+            queue.adopt(List.of(replacement));
+            immediateDrops.addAll(queue.drainForRemoval(deferredDrops::add));
+            return 0;
+        });
+        assertEquals(List.of(replacement), immediateDrops);
+        assertTrue(deferredDrops.isEmpty(), "retired in-flight delivery must not settle after replacement");
+        assertFalse(queue.hasPending());
+    }
 }

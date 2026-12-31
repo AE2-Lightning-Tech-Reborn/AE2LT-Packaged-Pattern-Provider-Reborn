@@ -21,6 +21,7 @@ import appeng.api.stacks.AEItemKey;
 import appeng.api.stacks.GenericStack;
 import appeng.api.stacks.KeyCounter;
 import com.moakiee.ae2lt.packaged.item.AdapterIds;
+import com.moakiee.ae2lt.packaged.logic.multiblock.BindingSpecAware;
 import com.moakiee.ae2lt.packaged.logic.multiblock.DispatchPlan;
 import com.moakiee.ae2lt.packaged.logic.multiblock.UnboundedVirtualCraftingAdapter;
 import com.moakiee.ae2lt.packaged.logic.multiblock.VirtualCraftingResult;
@@ -50,7 +51,7 @@ import org.jetbrains.annotations.Nullable;
  * Runtime adapter for Re-Avaritia's tiered crafting tables.
  * Pure reflection: Re-Avaritia is not a compile dependency.
  */
-public final class AvaritiaTableAdapter implements UnboundedVirtualCraftingAdapter {
+public final class AvaritiaTableAdapter implements UnboundedVirtualCraftingAdapter, BindingSpecAware {
 
     private static final String MOD_ID = "avaritia";
     private static final ResourceLocation SCULK_TABLE_BLOCK = avaritiaId("sculk_crafting_table");
@@ -70,6 +71,14 @@ public final class AvaritiaTableAdapter implements UnboundedVirtualCraftingAdapt
                 && isAvaritiaLoaded()
                 && tableSpec(be.getBlockState()) != null
                 && AvaritiaTableAccess.isSupportedTable(be);
+    }
+
+    @Override
+    public boolean matchesBindingSpec(ServerLevel level, net.minecraft.core.BlockPos mainPos,
+                                      @Nullable BlockEntity be, Object handle) {
+        return handle instanceof TableBindHandle bind
+                && be != null
+                && bind.spec().matches(be.getBlockState());
     }
 
     @Override

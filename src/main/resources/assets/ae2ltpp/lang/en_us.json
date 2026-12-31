@@ -139,5 +139,8 @@
   "ae2ltpp.terminal.single_upgrade.help": "An in-place upgrade needs a quantity of 1; this order requests %s. Go back to change the quantity, or use JEI’s make-spares recipe with old cores as inputs for batches.",
   "ae2ltpp.terminal.missing_core.help": "Install %2$s in the provider holding this pattern first. To supply old cores from ME, use JEI’s make-spares recipe instead.",
   "ae2ltpp.terminal.destination": "Target provider: %s · %s",
-  "ae2ltpp.gui.adapter_slot.help": "Packaged core slot: insert a core manually or order one from a terminal for automatic installation. For upgrades, choose the JEI in-place upgrade recipe and put its pattern in this provider."
+  "ae2ltpp.gui.adapter_slot.help": "Packaged core slot: insert a core manually or order one from a terminal for automatic installation. For upgrades, choose the JEI in-place upgrade recipe and put its pattern in this provider.",
+  "item.ae2ltpp.overflow_parcel": "Packaged Overflow Parcel",
+  "tooltip.ae2ltpp.overflow_parcel.hint": "Use on a Packaged Provider, ME device, container, or in air to reclaim.",
+  "tooltip.ae2ltpp.overflow_parcel.more": "...and %s more entries"
 }

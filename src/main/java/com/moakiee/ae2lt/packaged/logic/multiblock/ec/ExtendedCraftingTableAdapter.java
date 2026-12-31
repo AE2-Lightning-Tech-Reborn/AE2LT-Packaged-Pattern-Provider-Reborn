@@ -21,6 +21,7 @@ import appeng.api.stacks.AEItemKey;
 import appeng.api.stacks.GenericStack;
 import appeng.api.stacks.KeyCounter;
 import com.moakiee.ae2lt.packaged.item.AdapterIds;
+import com.moakiee.ae2lt.packaged.logic.multiblock.BindingSpecAware;
 import com.moakiee.ae2lt.packaged.logic.multiblock.DispatchPlan;
 import com.moakiee.ae2lt.packaged.logic.multiblock.UnboundedVirtualCraftingAdapter;
 import com.moakiee.ae2lt.packaged.logic.multiblock.VirtualCraftingResult;
@@ -66,7 +67,7 @@ import org.jetbrains.annotations.Nullable;
  * returns the assembled result plus remaining items without inserting into the
  * table grid.
  */
-public final class ExtendedCraftingTableAdapter implements UnboundedVirtualCraftingAdapter {
+public final class ExtendedCraftingTableAdapter implements UnboundedVirtualCraftingAdapter, BindingSpecAware {
 
     private static final String MOD_ID = "extendedcrafting";
     private static final ResourceLocation BASIC_TABLE_BLOCK = ecId("basic_table");
@@ -86,6 +87,14 @@ public final class ExtendedCraftingTableAdapter implements UnboundedVirtualCraft
                 && isExtendedCraftingLoaded()
                 && tableSpec(be.getBlockState()) != null
                 && ExtendedCraftingTableAccess.isSupportedTable(be);
+    }
+
+    @Override
+    public boolean matchesBindingSpec(ServerLevel level, BlockPos mainPos,
+                                      @Nullable BlockEntity be, Object handle) {
+        return handle instanceof EcBindHandle bind
+                && be != null
+                && bind.spec().matches(be.getBlockState());
     }
 
     @Override

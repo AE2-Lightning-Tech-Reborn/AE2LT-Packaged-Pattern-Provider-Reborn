@@ -24,7 +24,7 @@ import net.neoforged.neoforge.items.ItemStackHandler;
 import net.neoforged.neoforge.items.wrapper.RecipeWrapper;
 
 /** Real native cooking: one paid recipe per pot, including one vessel per serving. */
-public final class CookingPotAdapter implements MultiblockAdapter {
+public final class CookingPotAdapter implements MultiblockAdapter, BindingSpecAware {
     private record Bound(CookingPotAccess.Kind pot, RecipeHolder<Recipe<RecipeWrapper>> recipe) {}
     private record Slot(int index, AEItemKey key, int count) {
         GenericStack generic() { return new GenericStack(key, count); }
@@ -34,6 +34,11 @@ public final class CookingPotAdapter implements MultiblockAdapter {
 
     @Override public boolean recognizesMain(ServerLevel level, BlockPos pos, BlockEntity be) {
         return CookingPotAccess.kind(level, pos, be) != null;
+    }
+
+    @Override public boolean matchesBindingSpec(ServerLevel level, BlockPos mainPos,
+            @org.jetbrains.annotations.Nullable BlockEntity be, Object handle) {
+        return handle instanceof Bound bound && CookingPotAccess.kind(level, mainPos, be) == bound.pot();
     }
 
     @Override public ResourceLocation requiredAdapterId(ServerLevel level, BlockPos pos) {

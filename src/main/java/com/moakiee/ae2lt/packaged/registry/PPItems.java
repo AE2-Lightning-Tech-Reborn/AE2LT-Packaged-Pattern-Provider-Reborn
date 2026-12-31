@@ -11,6 +11,7 @@ import net.neoforged.neoforge.registries.DeferredRegister;
 import com.moakiee.ae2lt.packaged.AE2LTPackagedProvider;
 import com.moakiee.ae2lt.packaged.item.AdapterIds;
 import com.moakiee.ae2lt.packaged.item.MultiblockAdapterItem;
+import com.moakiee.ae2lt.packaged.item.OverflowParcelItem;
 import com.moakiee.ae2lt.packaged.item.ResonantPackagedCoreItem;
 
 public final class PPItems {
@@ -256,6 +257,10 @@ public final class PPItems {
     /** Generic crafting base for the per-machine packaged cores. */
     public static final DeferredItem<Item> BASIC_PACKAGED_CORE =
             ITEMS.registerSimpleItem("basic_packaged_core", new Item.Properties());
+
+    /** Recoverable overflow container dropped when dismantling exceeds the loose-stack budget. */
+    public static final DeferredItem<OverflowParcelItem> OVERFLOW_PARCEL =
+            ITEMS.register("overflow_parcel", () -> new OverflowParcelItem(new Item.Properties().stacksTo(1)));
 
     private PPItems() {
     }

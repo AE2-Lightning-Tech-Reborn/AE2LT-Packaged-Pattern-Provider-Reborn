@@ -4,6 +4,7 @@ import appeng.api.stacks.AEKey;
 import appeng.api.stacks.GenericStack;
 import com.moakiee.ae2lt.packaged.logic.PendingAmounts;
 import java.util.List;
+import java.util.function.Consumer;
 import java.util.function.ToLongFunction;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
@@ -34,6 +35,13 @@ public final class PendingOutputBuffer {
 
     public void deliver(ToLongFunction<GenericStack> sink) {
         pending.deliver(entry -> sink.applyAsLong(new GenericStack(entry.key(), entry.amount())));
+    }
+
+    public List<GenericStack> drainForRemoval(Consumer<GenericStack> deferredSettlement) {
+        var drained = pending.drainForRemoval((key, amount) ->
+                deferredSettlement.accept(new GenericStack(key, amount)));
+        lastFlushTick = Long.MIN_VALUE;
+        return drained.stream().map(entry -> new GenericStack(entry.key(), entry.amount())).toList();
     }
 
     public List<GenericStack> snapshot() {

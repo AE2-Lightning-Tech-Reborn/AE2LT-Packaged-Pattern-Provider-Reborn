@@ -127,7 +127,8 @@ class PendingAmountsTest {
                 buffer.add("redstone", 4);
                 buffer.add("gold", 2);
                 buffer.deliver(nested -> fail("recursive delivery"));
-                assertEquals(BigInteger.valueOf(27), total(buffer));
+                // The in-flight 7 iron awaits its receipt and stays out of refundable snapshots.
+                assertEquals(BigInteger.valueOf(20), total(buffer));
             }
             return entry.amount();
         });
@@ -183,6 +184,93 @@ class PendingAmountsTest {
             return 1;
         });
         assertEquals(List.of(new PendingAmounts.Entry<>("after-clear", 7)), buffer.snapshot());
+    }
+
+    @Test
+    void inFlightChunkIsExcludedFromSnapshotDuringCallback() {
+        var buffer = new PendingAmounts<String>();
+        buffer.add("iron", 9);
+        buffer.add("gold", 5);
+        var seenDuringCallback = new ArrayList<PendingAmounts.Entry<String>>();
+        buffer.deliver(entry -> {
+            if (entry.key().equals("iron")) {
+                seenDuringCallback.addAll(buffer.snapshot());
+                return 4;
+            }
+            return 0;
+        });
+        assertEquals(List.of(new PendingAmounts.Entry<>("gold", 5)), seenDuringCallback,
+                "in-flight output must be separated from refundable snapshot until receipt returns");
+        assertEquals(List.of(new PendingAmounts.Entry<>("iron", 5), new PendingAmounts.Entry<>("gold", 5)),
+                buffer.snapshot());
+    }
+
+    @Test
+    void removalDuringOutputDeliverySettlesOnlyUnacceptedRemainderOnce() {
+        for (long accepted : new long[]{9, 4, 0}) {
+            var buffer = new PendingAmounts<String>();
+            buffer.add("iron", 9);
+            buffer.add("gold", 5);
+            var immediateDrops = new ArrayList<PendingAmounts.Entry<String>>();
+            var deferredDrops = new ArrayList<PendingAmounts.Entry<String>>();
+            var offeredKeys = new ArrayList<String>();
+            buffer.deliver(entry -> {
+                offeredKeys.add(entry.key());
+                buffer.add("emerald", 3);
+                immediateDrops.addAll(buffer.drainForRemoval((k, v) -> deferredDrops.add(new PendingAmounts.Entry<>(k, v))));
+                // Duplicate drain or clearContent must not duplicate or cancel deferred settlement.
+                assertTrue(buffer.drainForRemoval((k, v) -> deferredDrops.add(new PendingAmounts.Entry<>(k, v))).isEmpty());
+                buffer.clear();
+                return accepted;
+            });
+            assertEquals(List.of("iron"), offeredKeys, "already drained outputs must not be offered again");
+            assertEquals(List.of(new PendingAmounts.Entry<>("gold", 5), new PendingAmounts.Entry<>("emerald", 3)),
+                    immediateDrops);
+            long deferredIron = deferredDrops.stream().filter(e -> e.key().equals("iron"))
+                    .mapToLong(PendingAmounts.Entry::amount).sum();
+            assertEquals(9 - accepted, deferredIron);
+            assertEquals(9, accepted + deferredIron);
+            assertTrue(buffer.isEmpty());
+            assertTrue(buffer.snapshot().isEmpty());
+        }
+    }
+
+    @Test
+    void removalDuringUnknownOutputReceiptDoesNotRefundInFlight() {
+        for (boolean throwFailure : new boolean[]{true, false}) {
+            var buffer = new PendingAmounts<String>();
+            buffer.add("iron", 9);
+            buffer.add("gold", 5);
+            var immediateDrops = new ArrayList<PendingAmounts.Entry<String>>();
+            var deferredDrops = new ArrayList<PendingAmounts.Entry<String>>();
+            assertThrows(IllegalStateException.class, () -> buffer.deliver(entry -> {
+                immediateDrops.addAll(buffer.drainForRemoval((k, v) -> deferredDrops.add(new PendingAmounts.Entry<>(k, v))));
+                if (throwFailure) throw new IllegalStateException("unknown output receipt");
+                return -1;
+            }));
+            assertEquals(List.of(new PendingAmounts.Entry<>("gold", 5)), immediateDrops);
+            assertTrue(deferredDrops.isEmpty());
+            assertTrue(buffer.isEmpty());
+        }
+    }
+
+    @Test
+    void multiChunkInFlightPreservesOverflowStructureOnPartialReceipt() {
+        var buffer = new PendingAmounts<String>();
+        buffer.add("iron", Long.MAX_VALUE);
+        buffer.add("iron", Long.MAX_VALUE);
+        buffer.add("iron", 11);
+        var seenInCallback = new ArrayList<PendingAmounts.Entry<String>>();
+        buffer.deliver(entry -> {
+            seenInCallback.addAll(buffer.snapshot());
+            return 4;
+        });
+        assertEquals(List.of(new PendingAmounts.Entry<>("iron", Long.MAX_VALUE), new PendingAmounts.Entry<>("iron", 11)),
+                seenInCallback);
+        assertEquals(List.of(new PendingAmounts.Entry<>("iron", Long.MAX_VALUE - 4),
+                        new PendingAmounts.Entry<>("iron", Long.MAX_VALUE),
+                        new PendingAmounts.Entry<>("iron", 11)),
+                buffer.snapshot());
     }
 
     private BigInteger total(PendingAmounts<String> buffer) {

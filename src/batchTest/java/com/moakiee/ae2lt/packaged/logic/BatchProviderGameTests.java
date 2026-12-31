@@ -426,6 +426,206 @@ public final class BatchProviderGameTests {
         });
     }
 
+    @GameTest(template = "mek_routing_test", timeoutTicks = 140)
+    public static void removalDuringReceiptConservesExactMaterialsAcrossFullPartialZeroAndOutputs(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var base = helper.absolutePos(new BlockPos(2, 2, 2));
+        long[] receipts = {9L, 4L, 0L};
+        for (int i = 0; i < receipts.length; i++) {
+            var pos = base.east(i * 3);
+            level.setBlockAndUpdate(pos, PPBlocks.PACKAGED_PATTERN_PROVIDER.get().defaultBlockState());
+            level.setBlockAndUpdate(pos.west(), AEBlocks.CREATIVE_ENERGY_CELL.block().defaultBlockState());
+        }
+        var outputPos = base.south(3);
+        level.setBlockAndUpdate(outputPos, PPBlocks.PACKAGED_PATTERN_PROVIDER.get().defaultBlockState());
+        level.setBlockAndUpdate(outputPos.west(), AEBlocks.CREATIVE_ENERGY_CELL.block().defaultBlockState());
+        helper.runAfterDelay(45, () -> {
+            try {
+                var inputField = PackagedPatternProviderLogic.class.getDeclaredField("pendingBatchInputs");
+                inputField.setAccessible(true);
+                var outputField = PackagedPatternProviderLogic.class.getDeclaredField("pendingOutputs");
+                outputField.setAccessible(true);
+                var id = id("test:port");
+                for (int i = 0; i < receipts.length; i++) {
+                    long accepted = receipts[i];
+                    var pos = base.east(i * 3);
+                    var be = (PackagedPatternProviderBlockEntity) level.getBlockEntity(pos);
+                    var logic = (PackagedPatternProviderLogic) be.getLogic();
+                    var pending = (PendingBatchInputs) inputField.get(logic);
+                    pending.adopt(List.of(
+                            new PendingBatchInputs.Delivery(id, id, pos.above(), Direction.UP, id, stack(Items.IRON_INGOT, 9)),
+                            new PendingBatchInputs.Delivery(id, id, pos.above(2), Direction.UP, id, stack(Items.GOLD_INGOT, 5))));
+                    int[] visited = {0};
+                    pending.deliver(d -> {
+                        visited[0]++;
+                        var tag = new CompoundTag();
+                        logic.writeToNBT(tag, level.registryAccess());
+                        helper.assertTrue(tag.getList("ae2ltpp_batch_inputs", net.minecraft.nbt.Tag.TAG_COMPOUND).size() == 1,
+                                "NBT during callback must exclude in-flight input");
+                        level.destroyBlock(pos, true);
+                        return accepted;
+                    });
+                    var drops = worldDrops(level, pos);
+                    long droppedIron = count(drops, Items.IRON_INGOT)
+                            + com.moakiee.ae2lt.packaged.item.OverflowParcelItem.storedItemAmount(drops, Items.IRON_INGOT);
+                    long droppedGold = count(drops, Items.GOLD_INGOT)
+                            + com.moakiee.ae2lt.packaged.item.OverflowParcelItem.storedItemAmount(drops, Items.GOLD_INGOT);
+                    helper.assertTrue(visited[0] == 1, "unvisited port must not run after removal");
+                    helper.assertTrue(droppedIron == 9 - accepted,
+                            "expected " + (9 - accepted) + " dropped iron for receipt " + accepted + ", got " + droppedIron);
+                    helper.assertTrue(droppedGold == 5, "unvisited port must drop once, got " + droppedGold);
+                    helper.assertTrue(!pending.hasPending() && pending.snapshot().isEmpty(), "queue must be empty");
+                }
+
+                // Pending output path: destroy provider inside delivery callback with partial receipt 4 of 9.
+                var outBe = (PackagedPatternProviderBlockEntity) level.getBlockEntity(outputPos);
+                var outLogic = (PackagedPatternProviderLogic) outBe.getLogic();
+                var pendingOut = (com.moakiee.ae2lt.packaged.logic.multiblock.binding.PendingOutputBuffer) outputField.get(outLogic);
+                pendingOut.enqueue(List.of(stack(Items.IRON_INGOT, 9), stack(Items.GOLD_INGOT, 5)));
+                pendingOut.deliver(s -> {
+                    var tag = new CompoundTag();
+                    outLogic.writeToNBT(tag, level.registryAccess());
+                    helper.assertTrue(tag.getList("ae2ltpp_pending_outputs", net.minecraft.nbt.Tag.TAG_COMPOUND).size() == 1,
+                            "NBT during output callback must exclude in-flight output");
+                    level.destroyBlock(outputPos, true);
+                    return 4;
+                });
+                var outDrops = worldDrops(level, outputPos);
+                long outIron = count(outDrops, Items.IRON_INGOT)
+                        + com.moakiee.ae2lt.packaged.item.OverflowParcelItem.storedItemAmount(outDrops, Items.IRON_INGOT);
+                long outGold = count(outDrops, Items.GOLD_INGOT)
+                        + com.moakiee.ae2lt.packaged.item.OverflowParcelItem.storedItemAmount(outDrops, Items.GOLD_INGOT);
+                helper.assertTrue(outIron == 5 && outGold == 5 && !pendingOut.hasPending(),
+                        "output removal mismatch: iron=" + outIron + " gold=" + outGold);
+                helper.succeed();
+            } catch (ReflectiveOperationException e) { throw new RuntimeException(e); }
+        });
+    }
+
+    @GameTest(template = "mek_routing_test", timeoutTicks = 140)
+    public static void largeRemovalConserves100kAcrossStorageStatesAndReclaimsOnce(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var pos = helper.absolutePos(new BlockPos(2, 2, 2));
+        level.setBlockAndUpdate(pos, PPBlocks.PACKAGED_PATTERN_PROVIDER.get().defaultBlockState());
+        level.setBlockAndUpdate(pos.west(), AEBlocks.CREATIVE_ENERGY_CELL.block().defaultBlockState());
+        var be = (PackagedPatternProviderBlockEntity) level.getBlockEntity(pos);
+        var logic = (PackagedPatternProviderLogic) be.getLogic();
+        helper.runAfterDelay(45, () -> {
+            try {
+                var outputField = PackagedPatternProviderLogic.class.getDeclaredField("pendingOutputs");
+                outputField.setAccessible(true);
+                var pending = (com.moakiee.ae2lt.packaged.logic.multiblock.binding.PendingOutputBuffer) outputField.get(logic);
+
+                // 1) No storage: 100,000 iron conserved across bounded loose stacks + parcel.
+                pending.enqueue(List.of(stack(Items.IRON_INGOT, 100_000)));
+                var drops = new ArrayList<ItemStack>();
+                logic.addDrops(drops);
+                long loose = count(drops, Items.IRON_INGOT);
+                long stored = com.moakiee.ae2lt.packaged.item.OverflowParcelItem.storedItemAmount(drops, Items.IRON_INGOT);
+                helper.assertTrue(loose + stored == 100_000 && stored > 0 && drops.size() <= RemovalDropSettlement.MAX_LOOSE_STACKS + 2,
+                        "no-storage conservation failed: loose=" + loose + " stored=" + stored + " stacks=" + drops.size());
+
+                // Reclaim parcel into provider and verify double-reclaim yields 0.
+                var parcel = drops.stream().filter(s -> s.getItem() instanceof com.moakiee.ae2lt.packaged.item.OverflowParcelItem)
+                        .findFirst().orElseThrow();
+                helper.assertTrue(com.moakiee.ae2lt.packaged.item.OverflowParcelItem.extractIntoProvider(parcel, logic),
+                        "parcel should transfer into provider");
+                helper.assertTrue(parcel.isEmpty(), "parcel must be consumed after transfer");
+                helper.assertTrue(!com.moakiee.ae2lt.packaged.item.OverflowParcelItem.extractIntoProvider(parcel, logic),
+                        "consumed parcel must never reclaim twice");
+                long recoveredInPending = pending.snapshot().stream()
+                        .filter(s -> s.what().equals(AEItemKey.of(Items.IRON_INGOT)))
+                        .mapToLong(GenericStack::amount).sum();
+                long recoveredInReturnInv = 0;
+                var returnInv = logic.getInternalReturnInv();
+                for (int slot = 0; slot < returnInv.size(); slot++) {
+                    var s = returnInv.getStack(slot);
+                    if (s != null && s.what().equals(AEItemKey.of(Items.IRON_INGOT))) {
+                        recoveredInReturnInv += s.amount();
+                    }
+                }
+                long recoveredTotal = recoveredInPending + recoveredInReturnInv;
+                helper.assertTrue(recoveredTotal == stored,
+                        "provider should hold exact reclaimed amount " + stored
+                                + ", got pending=" + recoveredInPending + " returnInv=" + recoveredInReturnInv);
+                logic.clearContent();
+
+                // 2) Full storage: place ME Drive + Creative/256k storage cell so network takes all 100,000.
+                var drivePos = pos.north();
+                level.setBlockAndUpdate(drivePos, AEBlocks.DRIVE.block().defaultBlockState());
+                var drive = (appeng.blockentity.storage.DriveBlockEntity) level.getBlockEntity(drivePos);
+                drive.getInternalInventory().setItemDirect(0, appeng.core.definitions.AEItems.ITEM_CELL_256K.stack());
+                helper.runAfterDelay(5, () -> {
+                    pending.enqueue(List.of(stack(Items.IRON_INGOT, 100_000)));
+                    var fullDrops = new ArrayList<ItemStack>();
+                    logic.addDrops(fullDrops);
+                    long netIron = logic.getGrid().getStorageService().getInventory()
+                            .getAvailableStacks().get(AEItemKey.of(Items.IRON_INGOT));
+                    long fullLoose = count(fullDrops, Items.IRON_INGOT);
+                    long fullStored = com.moakiee.ae2lt.packaged.item.OverflowParcelItem.storedItemAmount(fullDrops, Items.IRON_INGOT);
+                    helper.assertTrue(netIron == 100_000 && fullLoose == 0 && fullStored == 0,
+                            "full-storage failed: net=" + netIron + " loose=" + fullLoose + " stored=" + fullStored);
+
+                    // 3) Partial storage: fill remaining space in a 1k cell so only part enters network.
+                    drive.getInternalInventory().setItemDirect(0, appeng.core.definitions.AEItems.ITEM_CELL_1K.stack());
+                    helper.runAfterDelay(5, () -> {
+                        pending.enqueue(List.of(stack(Items.IRON_INGOT, 100_000)));
+                        var partDrops = new ArrayList<ItemStack>();
+                        logic.addDrops(partDrops);
+                        long partNet = logic.getGrid().getStorageService().getInventory()
+                                .getAvailableStacks().get(AEItemKey.of(Items.IRON_INGOT));
+                        long partLoose = count(partDrops, Items.IRON_INGOT);
+                        long partStored = com.moakiee.ae2lt.packaged.item.OverflowParcelItem.storedItemAmount(partDrops, Items.IRON_INGOT);
+                        helper.assertTrue(partNet > 0 && partNet < 100_000 && partNet + partLoose + partStored == 100_000,
+                                "partial-storage failed: net=" + partNet + " loose=" + partLoose + " stored=" + partStored);
+                        helper.assertTrue(partDrops.size() <= RemovalDropSettlement.MAX_LOOSE_STACKS + 2,
+                                "partial-storage drops must remain bounded: " + partDrops.size());
+                        helper.succeed();
+                    });
+                });
+            } catch (ReflectiveOperationException e) { throw new RuntimeException(e); }
+        });
+    }
+
+    @GameTest(template = "mek_routing_test", timeoutTicks = 180)
+    public static void wirelessEcTableUpgradeRebindsWithoutManualReload(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var pos = helper.absolutePos(new BlockPos(2, 2, 2));
+        var dest = pos.east(4);
+        level.setBlockAndUpdate(pos, PPBlocks.WIRELESS_PACKAGED_PATTERN_PROVIDER.get().defaultBlockState());
+        level.setBlockAndUpdate(pos.west(), AEBlocks.CREATIVE_ENERGY_CELL.block().defaultBlockState());
+        level.setBlockAndUpdate(dest, BuiltInRegistries.BLOCK.get(id("extendedcrafting:basic_table")).defaultBlockState());
+        var be = (PackagedPatternProviderBlockEntity) level.getBlockEntity(pos);
+        be.getAdapterInv().setItemDirect(0, PPItems.EC_ADVANCED_ADAPTER.toStack());
+        var logic = (PackagedPatternProviderLogic) be.getLogic();
+        var input = List.of(stack(Items.MILK_BUCKET, 1), stack(Items.IRON_INGOT, 1));
+        logic.getPatternInv().setItemDirect(0, PatternDetailsHelper.encodeProcessingPattern(input, List.of(stack(Items.DIAMOND, 1))));
+        helper.assertTrue(be.addOrUpdateConnection(level.dimension(), dest, Direction.WEST), "wireless link");
+        helper.runAfterDelay(45, () -> {
+            var pattern = logic.getAvailablePatterns().getFirst();
+            helper.assertTrue(logic.pushBatch(pattern, counters(input), 3) == 0, "basic table accepts batch");
+            // In-place upgrade from basic_table to advanced_table without reloading recipes.
+            level.setBlockAndUpdate(dest, BuiltInRegistries.BLOCK.get(id("extendedcrafting:advanced_table")).defaultBlockState());
+            helper.assertTrue(logic.getBatchCapacity(pattern) == Long.MAX_VALUE, "upgraded table reports capacity");
+            helper.assertTrue(logic.pushBatch(pattern, counters(input), 3) == 0, "upgraded table accepts batch immediately");
+            helper.assertTrue(logic.pushPattern(pattern, counters(input)), "upgraded table accepts single push immediately");
+            // Invalid replacement drops capacity to 0 without thrashing.
+            level.setBlockAndUpdate(dest, net.minecraft.world.level.block.Blocks.STONE.defaultBlockState());
+            helper.assertTrue(logic.getBatchCapacity(pattern) == 0, "invalid replacement reports zero capacity");
+            helper.assertTrue(logic.pushBatch(pattern, counters(input), 2) == 2, "invalid replacement rejects batch");
+            helper.succeed();
+        });
+    }
+
+    private static List<ItemStack> worldDrops(net.minecraft.server.level.ServerLevel level, BlockPos pos) {
+        var box = new net.minecraft.world.phys.AABB(pos).inflate(1.0);
+        var list = new ArrayList<ItemStack>();
+        for (var entity : level.getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class, box)) {
+            list.add(entity.getItem().copy());
+        }
+        return list;
+    }
+
     private static <T> T adapter(Class<T> type, java.lang.reflect.InvocationHandler handler) {
         return type.cast(java.lang.reflect.Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[]{type}, handler));
     }

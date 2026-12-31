@@ -232,7 +232,7 @@ public class PackagedPatternProviderLogic extends StablePatternProviderLogic
         boolean ordinary = false;
         for (var candidate : binding.candidates()) {
             long available = candidate.mode() == BindingMode.VIRTUAL
-                    ? virtualLanes.capacity(candidate, tick)
+                    ? virtualLanes.capacity(level, candidate, tick)
                     : physicalLanes.capacity(level, candidate, details, tick);
             if (available == Long.MAX_VALUE) return Long.MAX_VALUE;
             if (available < 0) ordinary = true;
@@ -331,13 +331,57 @@ public class PackagedPatternProviderLogic extends StablePatternProviderLogic
     @Override
     public void addDrops(List<ItemStack> drops) {
         flushBeforeDrops();
-        super.addDrops(drops);
         var host = getProviderHost();
-        for (var stack : pendingOutputs.snapshot()) {
-            stack.what().addDrops(stack.amount(), drops, host.getLevel(), host.getBlockPos());
+        var dropLevel = host.getLevel();
+        var dropPos = host.getBlockPos().immutable();
+        java.util.function.Consumer<GenericStack> deferredSettlement = remainder ->
+                settleDeferredRemovalRemainder(remainder, dropLevel, dropPos, drops);
+        var remaining = new java.util.ArrayList<GenericStack>();
+        var returnInv = getInternalReturnInv();
+        for (int slot = 0; slot < returnInv.size(); slot++) {
+            var stack = returnInv.getStack(slot);
+            if (stack != null && stack.amount() > 0) {
+                remaining.add(stack);
+                returnInv.setStack(slot, null);
+            }
         }
-        for (var delivery : pendingBatchInputs.snapshot()) {
-            delivery.stack().what().addDrops(delivery.stack().amount(), drops, host.getLevel(), host.getBlockPos());
+        remaining.addAll(pendingOutputs.drainForRemoval(deferredSettlement));
+        for (var delivery : pendingBatchInputs.drainForRemoval(deferredSettlement)) {
+            remaining.add(delivery.stack());
+        }
+        super.addDrops(drops);
+        RemovalDropSettlement.addBoundedDrops(remaining, drops);
+        markOwnedResourcesDirty();
+    }
+
+    /** Adopts reclaimed overflow stacks into pending outputs and attempts an immediate network flush. */
+    public void recoverFromParcel(List<GenericStack> stacks) {
+        if (stacks == null || stacks.isEmpty()) return;
+        insertOutputsToReturnInv(stacks);
+    }
+
+    private void settleDeferredRemovalRemainder(
+            GenericStack remainder, @Nullable net.minecraft.world.level.Level dropLevel,
+            BlockPos dropPos, List<ItemStack> fallbackDrops) {
+        if (remainder == null || remainder.amount() <= 0) return;
+        long left = remainder.amount();
+        var grid = getGridNode().getGrid();
+        if (grid != null) {
+            try {
+                left -= grid.getStorageService().getInventory().insert(
+                        remainder.what(), left, Actionable.MODULATE, getActionSource());
+            } catch (RuntimeException | LinkageError failure) {
+                appeng.core.AELog.warn("[ae2ltpp] Deferred removal network flush failed; dropping remainder: %s", failure);
+            }
+        }
+        if (left <= 0) return;
+        var extraDrops = new java.util.ArrayList<ItemStack>();
+        RemovalDropSettlement.addBoundedDrops(List.of(new GenericStack(remainder.what(), left)), extraDrops);
+        if (extraDrops.isEmpty()) return;
+        if (dropLevel != null && !dropLevel.isClientSide()) {
+            appeng.util.Platform.spawnDrops(dropLevel, dropPos, extraDrops);
+        } else {
+            fallbackDrops.addAll(extraDrops);
         }
     }
 
@@ -529,7 +573,10 @@ public class PackagedPatternProviderLogic extends StablePatternProviderLogic
         }
         var existing = bindingTable.getFresh(pattern, gameTick);
         if (existing != null) {
-            return existing;
+            if (!lanes.hasStaleCandidate(level, existing)) {
+                return existing;
+            }
+            bindingTable.invalidate(pattern);
         }
         var fresh = lanes.bind(level, pattern, gameTick);
         bindingTable.put(pattern, fresh);

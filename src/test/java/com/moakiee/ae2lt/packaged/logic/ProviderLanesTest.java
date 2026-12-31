@@ -23,17 +23,22 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import com.moakiee.ae2lt.packaged.blockentity.PackagedPatternProviderBlockEntity;
+import com.moakiee.ae2lt.packaged.logic.multiblock.BindingSpecAware;
 import com.moakiee.ae2lt.packaged.logic.multiblock.MultiblockAdapter;
 import com.moakiee.ae2lt.packaged.logic.multiblock.MultiblockAdapterRegistry;
+import com.moakiee.ae2lt.packaged.logic.multiblock.UnboundedVirtualCraftingAdapter;
 import com.moakiee.ae2lt.packaged.logic.multiblock.VirtualCraftingAdapter;
 import com.moakiee.ae2lt.packaged.logic.multiblock.VirtualCraftingResult;
 import com.moakiee.ae2lt.packaged.logic.multiblock.binding.BindingResult;
+import com.moakiee.ae2lt.packaged.logic.multiblock.binding.PatternBindingTable;
 import com.moakiee.ae2lt.packaged.patternprovider.StablePatternProviderBlockEntity.ProviderMode;
 import com.moakiee.ae2lt.packaged.patternprovider.StablePatternProviderBlockEntity.WirelessConnection;
 import com.moakiee.ae2lt.packaged.logic.multiblock.binding.BindingMode;
 import com.moakiee.ae2lt.packaged.logic.multiblock.binding.LaneCandidate;
 import com.moakiee.ae2lt.packaged.logic.multiblock.binding.LaneKey;
 import com.moakiee.ae2lt.packaged.logic.multiblock.binding.PatternBinding;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
 
 class ProviderLanesTest {
     @BeforeAll
@@ -149,5 +154,120 @@ class ProviderLanesTest {
         verify(commit, times(2)).apply(any());
         verify(access).enqueue(List.of(output));
         verify(access).enqueue(List.of(refund));
+    }
+
+    private interface SpecAwareUnboundedAdapter extends UnboundedVirtualCraftingAdapter, BindingSpecAware {}
+
+    @Test
+    void wirelessTargetSpecReplacementRebindsOnceWhileUnloadBusyAndInvalidSpecDoNotThrash() {
+        var host = mock(PackagedPatternProviderBlockEntity.class);
+        var local = mock(ServerLevel.class);
+        var remote = mock(ServerLevel.class);
+        var server = mock(MinecraftServer.class);
+        var adapter = mock(SpecAwareUnboundedAdapter.class);
+        var pattern = mock(IPatternDetails.class);
+        var pos = new BlockPos(10, 64, 10);
+        var connection = new WirelessConnection(Level.NETHER, pos, Direction.WEST);
+
+        when(host.getBlockPos()).thenReturn(BlockPos.ZERO);
+        when(host.getProviderMode()).thenReturn(ProviderMode.WIRELESS);
+        when(host.getInstalledAdapterStack()).thenReturn(ItemStack.EMPTY);
+        when(local.getServer()).thenReturn(server);
+        when(server.getLevel(Level.NETHER)).thenReturn(remote);
+        when(adapter.forCore(remote, pos, ItemStack.EMPTY)).thenReturn(adapter);
+
+        var basicState = Blocks.CRAFTING_TABLE.defaultBlockState();
+        var advancedState = Blocks.SMITHING_TABLE.defaultBlockState();
+        var invalidState = Blocks.STONE.defaultBlockState();
+        BlockState[] liveState = {basicState};
+        boolean[] loaded = {true};
+        boolean[] busy = {false};
+
+        when(remote.isLoaded(pos)).thenAnswer(call -> loaded[0]);
+        when(remote.getBlockState(pos)).thenAnswer(call -> liveState[0]);
+        when(adapter.recognizesMain(eq(remote), eq(pos), any())).thenAnswer(call -> liveState[0] != invalidState);
+        when(adapter.matchesBindingSpec(eq(remote), eq(pos), any(), any())).thenAnswer(call -> {
+            Object handle = call.getArgument(3);
+            return ("basic".equals(handle) && liveState[0] == basicState)
+                    || ("advanced".equals(handle) && liveState[0] == advancedState);
+        });
+        when(adapter.bind(remote, pos, pattern)).thenAnswer(call -> {
+            if (liveState[0] == basicState) return new BindingResult("basic", BindingMode.VIRTUAL);
+            if (liveState[0] == advancedState) return new BindingResult("advanced", BindingMode.VIRTUAL);
+            return null;
+        });
+        when(adapter.planVirtualWithBinding(eq(remote), eq(pos), eq(pattern), any(), any(), any()))
+                .thenAnswer(call -> busy[0] ? null : new VirtualCraftingResult(
+                        List.of(new GenericStack(AEItemKey.of(Items.DIAMOND), 1))));
+
+        var lanes = new ProviderLanes(host, (provider, tick) -> List.of(connection));
+        var table = new PatternBindingTable();
+        var access = mock(PackagedPatternProviderLogic.DispatchAccess.class);
+        when(access.resolve(eq(local), any())).thenAnswer(call -> lanes.resolve(local, call.getArgument(1)));
+        var virtualDispatch = new VirtualLaneDispatch(access);
+
+        try (var registry = mockStatic(MultiblockAdapterRegistry.class)) {
+            registry.when(() -> MultiblockAdapterRegistry.find(remote, pos, null))
+                    .thenAnswer(call -> liveState[0] == invalidState ? null : adapter);
+
+            // Initial bind to basic table.
+            var binding = resolveOrRebind(lanes, table, local, pattern, 10);
+            assertEquals("basic", binding.candidates().getFirst().handle());
+            assertEquals(Long.MAX_VALUE, virtualDispatch.capacity(local, binding.candidates().getFirst(), 10));
+            verify(adapter, times(1)).bind(remote, pos, pattern);
+
+            // Unloading the chunk must NOT invalidate or rebind; capacity reports 0 while unloaded.
+            loaded[0] = false;
+            assertSame(binding, resolveOrRebind(lanes, table, local, pattern, 11));
+            assertEquals(0L, virtualDispatch.capacity(local, binding.candidates().getFirst(), 11));
+            verify(adapter, times(1)).bind(remote, pos, pattern);
+
+            // Reloading the same block restores full capacity without rebinding.
+            loaded[0] = true;
+            assertSame(binding, resolveOrRebind(lanes, table, local, pattern, 12));
+            assertEquals(Long.MAX_VALUE, virtualDispatch.capacity(local, binding.candidates().getFirst(), 12));
+            verify(adapter, times(1)).bind(remote, pos, pattern);
+
+            // Temporary busy / ordinary rejection must NOT invalidate or rebind.
+            busy[0] = true;
+            assertFalse(virtualDispatch.trySingle(local, pattern, new KeyCounter[0], binding, 13));
+            assertSame(binding, resolveOrRebind(lanes, table, local, pattern, 14));
+            verify(adapter, times(1)).bind(remote, pos, pattern);
+            busy[0] = false;
+
+            // In-place upgrade basic -> advanced triggers a single targeted rebind.
+            liveState[0] = advancedState;
+            var upgraded = resolveOrRebind(lanes, table, local, pattern, 15);
+            assertNotSame(binding, upgraded);
+            assertEquals("advanced", upgraded.candidates().getFirst().handle());
+            assertEquals(Long.MAX_VALUE, virtualDispatch.capacity(local, upgraded.candidates().getFirst(), 15));
+            assertTrue(virtualDispatch.trySingle(local, pattern, new KeyCounter[0], upgraded, 15));
+            verify(adapter, times(2)).bind(remote, pos, pattern);
+
+            // Subsequent checks on the upgraded table must not rebind again.
+            assertSame(upgraded, resolveOrRebind(lanes, table, local, pattern, 16));
+            verify(adapter, times(2)).bind(remote, pos, pattern);
+
+            // Replacing with an invalid block invalidates once into negative cache and stops thrashing.
+            liveState[0] = invalidState;
+            var unmatched = resolveOrRebind(lanes, table, local, pattern, 20);
+            assertFalse(unmatched.isMatched());
+            for (long tick = 21; tick < 55; tick++) {
+                assertSame(unmatched, resolveOrRebind(lanes, table, local, pattern, tick));
+            }
+            verify(adapter, times(2)).bind(remote, pos, pattern);
+        }
+    }
+
+    private static PatternBinding resolveOrRebind(ProviderLanes lanes, PatternBindingTable table,
+            ServerLevel level, IPatternDetails pattern, long tick) {
+        var existing = table.getFresh(pattern, tick);
+        if (existing != null) {
+            if (!lanes.hasStaleCandidate(level, existing)) return existing;
+            table.invalidate(pattern);
+        }
+        var fresh = lanes.bind(level, pattern, tick);
+        table.put(pattern, fresh);
+        return fresh;
     }
 }
