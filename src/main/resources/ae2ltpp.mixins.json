@@ -15,7 +15,11 @@
     "ArsRitualBrazierMixin",
     "ArsScribesMixin"
   ],
-  "client": ["client.CraftConfirmScreenAccessor", "client.CoreConfirmationRenderMixin"],
+  "client": [
+    "client.OccultismPatternTransferMixin",
+    "client.CraftConfirmScreenAccessor",
+    "client.CoreConfirmationRenderMixin"
+  ],
   "injectors": {
     "defaultRequire": 1
   }

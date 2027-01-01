@@ -51,7 +51,7 @@ public final class OccultismRitualAdapter implements MultiblockAdapter {
             org.slf4j.LoggerFactory.getLogger("ae2ltpp/occultism-ritual");
 
     private static final String MOD_ID = "occultism";
-    private static final ResourceLocation RITUAL_RECIPE_TYPE = occultismId("ritual");
+    static final ResourceLocation RITUAL_RECIPE_TYPE = occultismId("ritual");
     private static final int MAX_INPUT_UNITS = 128;
 
     @Override

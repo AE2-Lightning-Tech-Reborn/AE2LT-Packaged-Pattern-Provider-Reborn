@@ -22,6 +22,12 @@ Automatically performs Occultism rituals. Place the provider against the **Golde
 * Encode patterns with no additional requirements in the normal way. For rituals that require a sacrifice, add one spawn egg; for rituals that require an item to be used, add that item. The provider consumes these inputs to complete the corresponding steps.
 * The Sacrificial Bowls must be empty before crafting starts. The ritual still takes its normal amount of time and displays its effects.
 
+## Transferring recipes from JEI
+
+* Crafting rituals use the finished item as the output. Summoning and other rituals without a fixed item output use the **Flame of Automation** for that specific ritual. Leave an empty upside-down Sacrificial Bowl above the Golden Ritual Bowl to catch it.
+* Each Book of Calling binds to a specific spirit. Use ID-only output matching on an Overload Pattern for these books. For repair and unbreakable rituals, fill in the expected item manually because the ritual modifies the original item.
+* If an existing pattern includes a ritual icon or an extra flame, transfer the recipe again and re-encode it.
+
 ## Output extraction
 
 When the ritual finishes, output extraction only checks the vertical column above the **Golden Ritual
