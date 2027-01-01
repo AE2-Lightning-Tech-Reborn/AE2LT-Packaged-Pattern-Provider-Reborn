@@ -9,6 +9,7 @@ import com.moakiee.ae2lt.packaged.blockentity.PackagedPatternProviderBlockEntity
 import com.moakiee.ae2lt.packaged.logic.PackagedPatternProviderLogic;
 import com.moakiee.ae2lt.packaged.logic.multiblock.DispatchExecutor;
 import com.moakiee.ae2lt.packaged.logic.multiblock.occultism.OccultismRitualAdapter;
+import com.moakiee.ae2lt.packaged.logic.multiblock.occultism.OccultismRitualOutputs;
 import com.moakiee.ae2lt.packaged.logic.multiblock.shared.RecipeCompat26;
 import com.moakiee.ae2lt.packaged.patternprovider.AllowedOutputFilter;
 import com.moakiee.ae2lt.packaged.registry.PPBlocks;
@@ -21,7 +22,9 @@ import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.resources.Identifier;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.item.crafting.Recipe;
 import net.minecraft.world.item.crafting.RecipeType;
 import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
@@ -34,7 +37,7 @@ public final class OccultismRitualGameTests {
     public static void ritualDistributesNativeRecipe(GameTestHelper helper) {
         var level = helper.getLevel();
         var bowlPos = helper.absolutePos(new BlockPos(6, 2, 6));
-        int duration = preparePentacle(helper, bowlPos);
+        int duration = ritualDuration(preparePentacle(helper, bowlPos));
         var inputs = inputs();
         var encoded = PatternDetailsHelper.encodeProcessingPattern(inputs,
                 List.of(item("occultism:fragile_soul_gem")));
@@ -58,7 +61,7 @@ public final class OccultismRitualGameTests {
     public static void providerRoutesNativeRitual(GameTestHelper helper) {
         var level = helper.getLevel();
         var bowlPos = helper.absolutePos(new BlockPos(6, 2, 6));
-        int duration = preparePentacle(helper, bowlPos);
+        int duration = ritualDuration(preparePentacle(helper, bowlPos));
         var providerPos = bowlPos.west();
         level.setBlockAndUpdate(providerPos, PPBlocks.PACKAGED_PATTERN_PROVIDER.get().defaultBlockState());
         level.setBlockAndUpdate(providerPos.west(), AEBlocks.CREATIVE_ENERGY_CELL.block().defaultBlockState());
@@ -82,13 +85,21 @@ public final class OccultismRitualGameTests {
     public static void itemUseProxyCompletesNativeRitual(GameTestHelper helper) {
         var level = helper.getLevel();
         var bowlPos = helper.absolutePos(new BlockPos(6, 2, 6));
-        preparePentacle(helper, bowlPos, "possess_endermite", 4);
+        var recipe = preparePentacle(helper, bowlPos, "possess_endermite", 4);
+        placeOutputBowl(level, bowlPos);
         var inputs = List.of(item("occultism:book_of_binding_bound_foliot"),
                 item("minecraft:dirt"), item("minecraft:stone"),
                 item("minecraft:dirt"), item("minecraft:stone"),
                 item("minecraft:egg"));
-        var pattern = PatternDetailsHelper.decodePattern(PatternDetailsHelper.encodeProcessingPattern(
-                inputs, List.of(item("occultism:spawn_egg/possessed_endermite"))), level);
+        // Older JEI layouts only expose the summon preview and the ritual icon.
+        var previews = List.of(item("occultism:spawn_egg/possessed_endermite"),
+                item("occultism:ritual_dummy/possess_endermite"));
+        var outputs = OccultismRitualOutputs.forPattern(recipe, previews);
+        var flameId = Identifier.parse("occultism:flame_of_automation");
+        helper.assertTrue(outputs.size() == 1 && flameId.equals(outputs.getFirst().what().getId()),
+                "A summon without a JEI flame slot must request only its automation flame");
+        var encoded = PatternDetailsHelper.encodeProcessingPattern(inputs, outputs);
+        var pattern = PatternDetailsHelper.decodePattern(encoded, level);
         var adapter = new OccultismRitualAdapter();
         var binding = adapter.bind(level, bowlPos, pattern);
         helper.assertTrue(binding != null && adapter.canDispatch(level, bowlPos, binding.handle()),
@@ -134,6 +145,10 @@ public final class OccultismRitualGameTests {
                             + " (active=" + active + ", itemUseProvided=" + itemUseProvided
                             + ", currentTime=" + currentTime + ", remaining=" + remaining
                             + ", nearby=" + nearby + ")");
+            var filter = new AllowedOutputFilter();
+            filter.allowStrict(pattern.getPrimaryOutput().what());
+            helper.assertTrue(adapter.extractOutputs(level, bowlPos, filter, null).equals(pattern.getOutputs()),
+                    "The encoded flame must match the native ritual's spirit name and quantity");
             helper.succeed();
         });
     }
@@ -141,7 +156,7 @@ public final class OccultismRitualGameTests {
     public static void sacrificeProxyCompletesNativeRitual(GameTestHelper helper) {
         var level = helper.getLevel();
         var bowlPos = helper.absolutePos(new BlockPos(6, 2, 6));
-        int duration = preparePentacle(helper, bowlPos, "misc_bee_nest", 4);
+        int duration = ritualDuration(preparePentacle(helper, bowlPos, "misc_bee_nest", 4));
         var inputs = List.of(item("minecraft:beehive"),
                 item("minecraft:honeycomb_block"), item("minecraft:honeycomb_block"),
                 item("minecraft:honeycomb_block"), item("minecraft:honeycomb_block"),
@@ -202,10 +217,7 @@ public final class OccultismRitualGameTests {
         var level = helper.getLevel();
         var bowlPos = helper.absolutePos(new BlockPos(6, 2, 6));
         preparePentacle(helper, bowlPos);
-        var sacrificialBowl = BuiltInRegistries.BLOCK.get(Identifier.parse("occultism:sacrificial_bowl"))
-                .orElseThrow().value();
-        level.setBlockAndUpdate(bowlPos.above(), sacrificialBowl.defaultBlockState()
-                .setValue(BlockStateProperties.FACING, Direction.DOWN));
+        placeOutputBowl(level, bowlPos);
         var inputs = inputs();
         var expected = item("occultism:fragile_soul_gem");
         var pattern = PatternDetailsHelper.decodePattern(PatternDetailsHelper.encodeProcessingPattern(
@@ -233,32 +245,46 @@ public final class OccultismRitualGameTests {
         });
     }
 
-    private static int preparePentacle(GameTestHelper helper, BlockPos bowlPos) {
+    private static void placeOutputBowl(ServerLevel level, BlockPos bowlPos) {
+        var sacrificialBowl = BuiltInRegistries.BLOCK.get(Identifier.parse("occultism:sacrificial_bowl"))
+                .orElseThrow().value();
+        level.setBlockAndUpdate(bowlPos.above(), sacrificialBowl.defaultBlockState()
+                .setValue(BlockStateProperties.FACING, Direction.DOWN));
+    }
+
+    private static int ritualDuration(Recipe<?> recipe) {
+        try {
+            return ((Number) recipe.getClass().getMethod("getDuration").invoke(recipe)).intValue();
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError("Could not read the native ritual duration", e);
+        }
+    }
+
+    private static Recipe<?> preparePentacle(GameTestHelper helper, BlockPos bowlPos) {
         return preparePentacle(helper, bowlPos, "craft_fragile_soul_gem", 3);
     }
 
-    private static int preparePentacle(GameTestHelper helper, BlockPos bowlPos,
-                                       String recipeName, int bowlCount) {
+    private static Recipe<?> preparePentacle(GameTestHelper helper, BlockPos bowlPos,
+                                              String recipeName, int bowlCount) {
         var level = helper.getLevel();
-        int duration;
+        Recipe<?> recipe;
         try {
             RecipeType<?> type = BuiltInRegistries.RECIPE_TYPE.get(Identifier.parse("occultism:ritual"))
                     .orElseThrow().value();
             var recipes = RecipeCompat26.byType(level, type);
-            var recipe = recipes.stream()
+            var matched = recipes.stream()
                     .filter(holder -> holder.id().identifier()
                             .equals(Identifier.parse("occultism:ritual/" + recipeName)))
                     .findFirst().orElseThrow(() -> new IllegalStateException("Native ritual absent: "
                             + recipes.stream().limit(12).map(holder -> holder.id().toString()).toList()
                             + " (count=" + recipes.size() + ")"));
-            duration = ((Number) recipe.value().getClass().getMethod("getDuration")
-                    .invoke(recipe.value())).intValue();
-            Object pentacle = recipe.value().getClass().getMethod("getPentacle").invoke(recipe.value());
+            recipe = matched.value();
+            Object pentacle = recipe.getClass().getMethod("getPentacle").invoke(recipe);
             Method place = pentacle.getClass().getMethod("place", net.minecraft.world.level.Level.class,
                     BlockPos.class, Rotation.class);
             place.invoke(pentacle, level, bowlPos, Rotation.NONE);
         } catch (ReflectiveOperationException | RuntimeException e) {
-            throw new AssertionError("Could not place Occultism's native craft_foliot pentacle", e);
+            throw new AssertionError("Could not place Occultism's pentacle for " + recipeName, e);
         }
         level.setBlockAndUpdate(bowlPos,
                 BuiltInRegistries.BLOCK.get(Identifier.parse("occultism:golden_sacrificial_bowl"))
@@ -270,7 +296,7 @@ public final class OccultismRitualGameTests {
                     BuiltInRegistries.BLOCK.get(Identifier.parse("occultism:sacrificial_bowl"))
                             .orElseThrow().value().defaultBlockState());
         }
-        return duration;
+        return recipe;
     }
 
     private static List<GenericStack> inputs() {
