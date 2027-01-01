@@ -10,6 +10,7 @@
   ],
   "client": [
     "client.CoreConfirmationRenderMixin",
+    "client.OccultismPatternTransferMixin",
     "client.CraftConfirmScreenAccessor",
     "client.ItemLayerRenderStateAccessor",
     "client.ItemStackRenderStateAccessor"
